@@ -4,7 +4,7 @@ import { useAppTheme } from '../../theme';
 import { AppModal } from '../../components/AppModal';
 import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
-import { upsertCustomer } from '../../data/store';
+import { createCustomer, updateCustomer } from '../../api/customers.api';
 import { isValidEmail, isValidPhone } from '../../utils/validators';
 import { Customer } from '../../types';
 import { useToast } from '../../components/Toast';
@@ -26,7 +26,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [phone, setPhone] = useState(customer?.phone ?? '');
   const [email, setEmail] = useState(customer?.email ?? '');
   const [address, setAddress] = useState(customer?.address ?? '');
-  const [notes, setNotes] = useState(customer?.notes ?? '');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
 
@@ -37,13 +36,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       setPhone(customer?.phone ?? '');
       setEmail(customer?.email ?? '');
       setAddress(customer?.address ?? '');
-      setNotes(customer?.notes ?? '');
       setErrors({});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, customer?.id]);
 
-  const save = () => {
+  const save = async () => {
     const next: typeof errors = {};
     if (!name.trim()) next.name = 'Name is required';
     if (!phone.trim()) next.phone = 'Phone is required';
@@ -53,20 +51,22 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     if (Object.keys(next).length > 0) return;
 
     setSaving(true);
-    setTimeout(() => {
-      const saved = upsertCustomer({
-        id: customer?.id,
+    try {
+      const input = {
         name: name.trim(),
         phone: phone.trim(),
         email: email.trim() || undefined,
         address: address.trim() || undefined,
-        notes: notes.trim() || undefined,
-      });
+      };
+      const saved = customer ? await updateCustomer(customer.id, input) : await createCustomer(input);
       toast.show(customer ? 'Customer updated' : 'Customer added');
-      setSaving(false);
       onClose();
       onSaved?.(saved);
-    }, 700);
+    } catch (e) {
+      setErrors({ name: e instanceof Error ? e.message : 'Could not save customer' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -78,10 +78,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       <Input label="Phone" required value={phone} onChangeText={setPhone} leftIcon="phone" placeholder="03XX-XXXXXXX" keyboardType="phone-pad" error={errors.phone} />
       <Input label="Email" value={email} onChangeText={setEmail} leftIcon="mail" placeholder="Optional" keyboardType="email-address" autoCapitalize="none" error={errors.email} />
       <Input label="Address" value={address} onChangeText={setAddress} leftIcon="location" placeholder="Optional" />
-      <Input label="Notes" value={notes} onChangeText={setNotes} placeholder="Allergies, preferences..." multiline style={styles.multiline} />
       <View style={styles.actions}>
         <Button title="Save" onPress={save} loading={saving} />
-        <Button title="Cancel" variant="ghost" onPress={onClose} />
+        <Button title="Cancel" variant="ghost" onPress={onClose} disabled={saving} />
       </View>
     </AppModal>
   );
@@ -93,11 +92,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.3,
     marginBottom: 14,
-  },
-  multiline: {
-    height: 72,
-    paddingTop: 14,
-    textAlignVertical: 'top',
   },
   actions: {
     gap: 8,

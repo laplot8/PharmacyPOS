@@ -7,16 +7,14 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
+import * as authApi from '../../api/auth.api';
+import { ApiError } from '../../api/client';
 
 interface Props {
   navigation: { goBack: () => void };
 }
 
-/**
- * Reachable from Settings → My Profile (main stack) and — temporarily — via
- * the preview button on ForgotPasswordScreen (auth stack). Only uses goBack,
- * so the same screen works in both navigators.
- */
+/** Reachable from Settings → My Profile (main stack, authenticated). */
 export const ChangePasswordScreen: React.FC<Props> = ({ navigation }) => {
   const { themeColors: colors } = useAppTheme();
   const toast = useToast();
@@ -35,22 +33,28 @@ export const ChangePasswordScreen: React.FC<Props> = ({ navigation }) => {
   const validate = () => {
     const next: typeof errors = {};
     if (!current) next.current = 'Enter your current password';
-    if (!password || password.length < 6) next.password = 'Use at least 6 characters';
+    if (!password || password.length < 8) next.password = 'Use at least 8 characters';
     else if (password === current) next.password = 'New password must be different';
     if (confirm !== password) next.confirm = 'Passwords do not match';
     setErrors(next);
     return Object.keys(next).length === 0;
   };
 
-  const handleChange = () => {
+  const handleChange = async () => {
     if (loading) return;
     if (!validate()) return;
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await authApi.changePassword(current, password);
       toast.show('Password updated successfully');
       navigation.goBack();
-    }, 900);
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : 'Could not update password';
+      if (e instanceof ApiError && e.status === 401) setErrors({ current: message });
+      else toast.show(message, 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -98,7 +102,7 @@ export const ChangePasswordScreen: React.FC<Props> = ({ navigation }) => {
         />
         {!errors.password ? (
           <Text style={[styles.hint, { color: colors.textDisabled }]}>
-            Must be at least 6 characters
+            Must be at least 8 characters
           </Text>
         ) : null}
         <Input

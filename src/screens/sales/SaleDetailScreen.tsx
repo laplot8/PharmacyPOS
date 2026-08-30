@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -10,10 +10,12 @@ import { StatusPill } from '../../components/StatusPill';
 import { SectionHeader } from '../../components/SectionHeader';
 import { BarcodeSvg } from '../../components/BarcodeSvg';
 import { MainStackParamList } from '../../navigation/types';
-import { pharmacyInfo, saleById } from '../../data/store';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { SaleStatus } from '../../types';
 import { EmptyState } from '../../components/EmptyState';
+import { useApi } from '../../api/hooks';
+import { getSale } from '../../api/sales.api';
+import { getPharmacyInfo } from '../../api/settings.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -34,16 +36,30 @@ export const SaleDetailScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'SaleDetail'>>();
-  const sale = saleById(route.params.id);
 
-  if (!sale) {
+  const { data, loading, error } = useApi(async () => {
+    const [sale, pharmacy] = await Promise.all([getSale(route.params.id), getPharmacyInfo()]);
+    return { sale, pharmacy };
+  }, [route.params.id]);
+
+  if (loading && !data) {
     return (
-      <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <AppHeader title="Sale" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Sale not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
+
+  if (!data || error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Sale" onBack={() => navigation.goBack()} />
+        <EmptyState icon="alert-circle" title={error ?? 'Sale not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+      </View>
+    );
+  }
+
+  const { sale, pharmacy } = data;
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -69,10 +85,10 @@ export const SaleDetailScreen: React.FC = () => {
             <View key={i} style={styles.itemRow}>
               <View style={styles.itemTexts}>
                 <Text style={[styles.itemName, { color: c.text }]} numberOfLines={1}>
-                  {item.name} · {item.strength}
+                  {item.name}
                 </Text>
                 <Text style={[styles.itemSub, { color: c.textSecondary }]} numberOfLines={1}>
-                  Batch {item.batchNo} · {item.qty} × {formatMoney(item.unitPrice)}
+                  {item.qty} × {formatMoney(item.unitPrice)}
                 </Text>
               </View>
               <Text style={[styles.itemTotal, { color: c.text }]}>{formatMoney(item.qty * item.unitPrice)}</Text>
@@ -121,7 +137,7 @@ export const SaleDetailScreen: React.FC = () => {
             </Pressable>
           ) : null}
           <Text style={[styles.barcodeHint, { color: c.textDisabled }]}>
-            {pharmacyInfo.name} · {sale.invoiceNo}
+            {pharmacy.name} · {sale.invoiceNo}
           </Text>
           <BarcodeSvg value={sale.invoiceNo.replace(/\D/g, '')} height={44} />
         </View>
@@ -132,6 +148,7 @@ export const SaleDetailScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 16,
     paddingBottom: 40,

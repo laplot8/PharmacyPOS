@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -9,16 +9,18 @@ import { StatusPill } from '../../components/StatusPill';
 import { SearchInput } from '../../components/SearchInput';
 import { EmptyState } from '../../components/EmptyState';
 import { MainStackParamList } from '../../navigation/types';
-import { auditEntries } from '../../data/store';
 import { formatDateTime } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { listAuditLogs } from '../../api/audit.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 const ACTION_TONE = (action: string): 'success' | 'warning' | 'error' | 'info' | 'neutral' => {
-  if (action.includes('Delete') || action.includes('Rejected') || action.includes('Disposal')) return 'error';
-  if (action.includes('Adjustment') || action.includes('Cancelled')) return 'warning';
-  if (action.includes('Sale') || action.includes('Received') || action.includes('Payment')) return 'success';
-  if (action.includes('Login')) return 'info';
+  const a = action.toLowerCase();
+  if (a.includes('delete') || a.includes('reject') || a.includes('disposal') || a.includes('deactivate')) return 'error';
+  if (a.includes('adjust') || a.includes('cancel')) return 'warning';
+  if (a.includes('sale') || a.includes('receive') || a.includes('payment') || a.includes('create')) return 'success';
+  if (a.includes('login') || a.includes('verify')) return 'info';
   return 'neutral';
 };
 
@@ -27,18 +29,22 @@ export const AuditLogScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const [query, setQuery] = useState('');
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return auditEntries
-      .filter(
-        (e) =>
-          !q ||
-          e.action.toLowerCase().includes(q) ||
-          e.entity.toLowerCase().includes(q) ||
-          e.by.toLowerCase().includes(q),
-      )
-      .sort((a, b) => b.at.localeCompare(a.at));
-  }, [query]);
+  const { data, loading } = useApi(() => listAuditLogs({ page: 1 }));
+
+  const rows = (data ?? [])
+    .filter((e) => {
+      const q = query.trim().toLowerCase();
+      return !q || e.action.toLowerCase().includes(q) || e.entity.toLowerCase().includes(q) || e.by.toLowerCase().includes(q);
+    })
+    .sort((a, b) => b.at.localeCompare(a.at));
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -56,7 +62,9 @@ export const AuditLogScreen: React.FC = () => {
               <StatusPill status={ACTION_TONE(e.action)} label={e.action} />
               <Text style={[styles.time, { color: c.textDisabled }]}>{formatDateTime(e.at)}</Text>
             </View>
-            <Text style={[styles.entity, { color: c.text }]} numberOfLines={1}>{e.entity}</Text>
+            {e.entity ? (
+              <Text style={[styles.entity, { color: c.text }]} numberOfLines={1}>{e.entity}</Text>
+            ) : null}
             {e.details ? (
               <Text style={[styles.details, { color: c.textSecondary }]} numberOfLines={2}>{e.details}</Text>
             ) : null}
@@ -73,6 +81,7 @@ export const AuditLogScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,

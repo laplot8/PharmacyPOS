@@ -1,0 +1,80 @@
+name: Android Build
+
+# Builds an installable APK. Runs on version tags and can also be triggered manually for a
+# one-off build from any branch. Not run on every push/PR — a full Android build is slow and this
+# repo already gets fast feedback from ci.yml's typecheck/lint on every push.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Gradle build type'
+        required: true
+        default: 'release'
+        type: choice
+        options: [release, debug]
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21' # Gradle 9.x (see android/gradle/wrapper/gradle-wrapper.properties) needs JDK 17+; 21 is current LTS.
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          BUILD_TYPE="${{ github.event.inputs.build_type || 'release' }}"
+          TASK="assemble$(echo "$BUILD_TYPE" | sed 's/./\U&/')"
+          ./gradlew "$TASK" --no-daemon
+
+      - name: Locate APK
+        id: apk
+        working-directory: android
+        run: |
+          BUILD_TYPE="${{ github.event.inputs.build_type || 'release' }}"
+          PATH_OUT=$(find app/build/outputs/apk/$BUILD_TYPE -name "*.apk" | head -n1)
+          echo "path=$PATH_OUT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pharmatech-pos-${{ github.event.inputs.build_type || 'release' }}-${{ github.sha }}
+          path: android/${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      # NOTE: this APK is signed with the React Native template's debug keystore (see
+      # android/app/build.gradle's signingConfigs — the repo's own "Caution!" comment already
+      # flags this). Fine for internal testing/demo distribution; a Play Store release needs a
+      # real upload keystore wired in as repo secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD,
+      # KEY_ALIAS, KEY_PASSWORD) and a signing config change in app/build.gradle to match — not
+      # set up here since no such keystore exists yet (see MEMORY.md's "what I need from you" list).
+
+      - name: Create GitHub Release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/${{ steps.apk.outputs.path }}
+          generate_release_notes: true

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -9,9 +9,10 @@ import { Icon, IconName } from '../../components/Icon';
 import { BarcodeSvg } from '../../components/BarcodeSvg';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { pharmacyInfo, saleById } from '../../data/store';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { EmptyState } from '../../components/EmptyState';
+import { useApiOnce } from '../../api/hooks';
+import { getSaleReceipt } from '../../api/sales.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -22,20 +23,33 @@ const METHOD_LABEL: Record<string, string> = {
   wallet: 'Wallet',
 };
 
+function personName(x?: { _id: string; name: string } | string): string | undefined {
+  if (!x) return undefined;
+  return typeof x === 'string' ? undefined : x.name;
+}
+
 export const ReceiptScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'Receipt'>>();
   const toast = useToast();
-  const sale = saleById(route.params.saleId);
+  const { data: receipt, loading, error } = useApiOnce(() => getSaleReceipt(route.params.saleId), [route.params.saleId]);
 
-  const demoAction = (label: string) => toast.show(`${label} — printing/sharing ships with Week 3`, 'info');
+  const demoAction = (label: string) => toast.show(`${label} is not available in this build`, 'info');
 
-  if (!sale) {
+  if (loading) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (!receipt || error) {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Receipt" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Sale not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState icon="alert-circle" title={error ?? 'Sale not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
       </View>
     );
   }
@@ -46,9 +60,11 @@ export const ReceiptScreen: React.FC = () => {
     { label: 'Email', icon: 'mail' },
   ];
 
+  const changeAmount = receipt.amountPaid - receipt.grandTotal;
+
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
-      <AppHeader title="Invoice / Receipt" subtitle={sale.invoiceNo} onBack={() => navigation.goBack()} />
+      <AppHeader title="Invoice / Receipt" subtitle={receipt.invoiceNo} onBack={() => navigation.goBack()} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Card style={styles.receipt}>
           <View style={styles.pharmacyRow}>
@@ -56,13 +72,15 @@ export const ReceiptScreen: React.FC = () => {
               <Icon name="pharmacy" size={20} color={c.textOnPrimary} />
             </View>
             <View style={styles.pharmacyTexts}>
-              <Text style={[styles.pharmacyName, { color: c.text }]}>{pharmacyInfo.name}</Text>
-              <Text style={[styles.pharmacyMeta, { color: c.textSecondary }]} numberOfLines={2}>
-                {pharmacyInfo.address}
-              </Text>
-              <Text style={[styles.pharmacyMeta, { color: c.textSecondary }]}>
-                {pharmacyInfo.phone} · License {pharmacyInfo.license}
-              </Text>
+              <Text style={[styles.pharmacyName, { color: c.text }]}>{receipt.pharmacy.name}</Text>
+              {receipt.pharmacy.address ? (
+                <Text style={[styles.pharmacyMeta, { color: c.textSecondary }]} numberOfLines={2}>
+                  {receipt.pharmacy.address}
+                </Text>
+              ) : null}
+              {receipt.pharmacy.phone ? (
+                <Text style={[styles.pharmacyMeta, { color: c.textSecondary }]}>{receipt.pharmacy.phone}</Text>
+              ) : null}
             </View>
           </View>
 
@@ -71,19 +89,19 @@ export const ReceiptScreen: React.FC = () => {
           <View style={styles.metaGrid}>
             <View style={styles.metaItem}>
               <Text style={[styles.metaLabel, { color: c.textSecondary }]}>Invoice</Text>
-              <Text style={[styles.metaValue, { color: c.text }]}>{sale.invoiceNo}</Text>
+              <Text style={[styles.metaValue, { color: c.text }]}>{receipt.invoiceNo}</Text>
             </View>
             <View style={styles.metaItem}>
               <Text style={[styles.metaLabel, { color: c.textSecondary }]}>Date</Text>
-              <Text style={[styles.metaValue, { color: c.text }]}>{formatDateTime(sale.at)}</Text>
+              <Text style={[styles.metaValue, { color: c.text }]}>{formatDateTime(receipt.date)}</Text>
             </View>
             <View style={styles.metaItem}>
               <Text style={[styles.metaLabel, { color: c.textSecondary }]}>Cashier</Text>
-              <Text style={[styles.metaValue, { color: c.text }]}>{sale.cashierName}</Text>
+              <Text style={[styles.metaValue, { color: c.text }]}>{personName(receipt.cashier) ?? '—'}</Text>
             </View>
             <View style={styles.metaItem}>
               <Text style={[styles.metaLabel, { color: c.textSecondary }]}>Customer</Text>
-              <Text style={[styles.metaValue, { color: c.text }]}>{sale.customerName ?? 'Walk-in'}</Text>
+              <Text style={[styles.metaValue, { color: c.text }]}>{personName(receipt.customer) ?? 'Walk-in'}</Text>
             </View>
           </View>
 
@@ -95,20 +113,17 @@ export const ReceiptScreen: React.FC = () => {
             <Text style={[styles.colPrice, styles.tableHeadText, { color: c.textSecondary }]}>Price</Text>
             <Text style={[styles.colTotal, styles.tableHeadText, { color: c.textSecondary }]}>Total</Text>
           </View>
-          {sale.items.map((item, i) => (
+          {receipt.items.map((item, i) => (
             <View key={i} style={styles.tableRow}>
               <View style={styles.colItem}>
                 <Text style={[styles.itemName, { color: c.text }]} numberOfLines={1}>
                   {item.name}
                 </Text>
-                <Text style={[styles.itemSub, { color: c.textDisabled }]} numberOfLines={1}>
-                  {item.batchNo}
-                </Text>
               </View>
-              <Text style={[styles.colQty, styles.cell, { color: c.text }]}>{item.qty}</Text>
+              <Text style={[styles.colQty, styles.cell, { color: c.text }]}>{item.quantity}</Text>
               <Text style={[styles.colPrice, styles.cell, { color: c.text }]}>{formatMoney(item.unitPrice)}</Text>
               <Text style={[styles.colTotal, styles.cell, styles.cellBold]}>
-                {formatMoney(item.qty * item.unitPrice)}
+                {formatMoney(item.lineTotal)}
               </Text>
             </View>
           ))}
@@ -118,23 +133,23 @@ export const ReceiptScreen: React.FC = () => {
           <View style={styles.totals}>
             <View style={styles.totalRow}>
               <Text style={[styles.totalLabel, { color: c.textSecondary }]}>Subtotal</Text>
-              <Text style={[styles.totalValue, { color: c.text }]}>{formatMoney(sale.subtotal)}</Text>
+              <Text style={[styles.totalValue, { color: c.text }]}>{formatMoney(receipt.subtotal)}</Text>
             </View>
-            {sale.discount > 0 ? (
+            {receipt.discountTotal > 0 ? (
               <View style={styles.totalRow}>
                 <Text style={[styles.totalLabel, { color: c.textSecondary }]}>Discount</Text>
-                <Text style={[styles.totalValue, { color: c.error }]}>- {formatMoney(sale.discount)}</Text>
+                <Text style={[styles.totalValue, { color: c.error }]}>- {formatMoney(receipt.discountTotal)}</Text>
               </View>
             ) : null}
             <View style={styles.totalRow}>
               <Text style={[styles.totalLabel, { color: c.textSecondary }]}>Tax</Text>
-              <Text style={[styles.totalValue, { color: c.text }]}>{formatMoney(sale.tax)}</Text>
+              <Text style={[styles.totalValue, { color: c.text }]}>{formatMoney(receipt.taxTotal)}</Text>
             </View>
             <View style={[styles.totalRow, styles.grandTotal]}>
               <Text style={[styles.grandLabel, { color: c.text }]}>Total</Text>
-              <Text style={[styles.grandValue, { color: c.primaryDark }]}>{formatMoney(sale.total)}</Text>
+              <Text style={[styles.grandValue, { color: c.primaryDark }]}>{formatMoney(receipt.grandTotal)}</Text>
             </View>
-            {sale.payments.map((p, i) => (
+            {receipt.payments.map((p, i) => (
               <View key={i} style={styles.totalRow}>
                 <Text style={[styles.totalLabel, { color: c.textSecondary }]}>
                   Paid ({METHOD_LABEL[p.method] ?? p.method}{p.reference ? ` · ${p.reference}` : ''})
@@ -142,12 +157,10 @@ export const ReceiptScreen: React.FC = () => {
                 <Text style={[styles.totalValue, { color: c.text }]}>{formatMoney(p.amount)}</Text>
               </View>
             ))}
-            {sale.payments.some((p) => (p.change ?? 0) > 0) ? (
+            {changeAmount > 0 ? (
               <View style={styles.totalRow}>
                 <Text style={[styles.totalLabel, { color: c.textSecondary }]}>Change</Text>
-                <Text style={[styles.totalValue, { color: c.text }]}>
-                  {formatMoney(sale.payments.reduce((s, p) => s + (p.change ?? 0), 0))}
-                </Text>
+                <Text style={[styles.totalValue, { color: c.text }]}>{formatMoney(changeAmount)}</Text>
               </View>
             ) : null}
           </View>
@@ -155,9 +168,11 @@ export const ReceiptScreen: React.FC = () => {
           <View style={[styles.divider, { borderBottomColor: c.divider }]} />
 
           <View style={styles.barcodeWrap}>
-            <BarcodeSvg value={sale.invoiceNo.replace(/\D/g, '')} height={54} />
+            <BarcodeSvg value={receipt.invoiceNo.replace(/\D/g, '')} height={54} />
           </View>
-          <Text style={[styles.footer, { color: c.textSecondary }]}>{pharmacyInfo.footer}</Text>
+          {receipt.pharmacy.footerNote ? (
+            <Text style={[styles.footer, { color: c.textSecondary }]}>{receipt.pharmacy.footerNote}</Text>
+          ) : null}
         </Card>
 
         <View style={styles.actions}>
@@ -184,6 +199,7 @@ export const ReceiptScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 16,
     paddingBottom: 40,
@@ -271,10 +287,6 @@ const styles = StyleSheet.create({
   itemName: {
     fontSize: 12.5,
     fontWeight: '600',
-  },
-  itemSub: {
-    fontSize: 10,
-    marginTop: 1,
   },
   totals: {
     gap: 2,

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,70 +11,105 @@ import { ToggleRow } from '../../components/ToggleRow';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
+import { useApiOnce } from '../../api/hooks';
+import { getMyPreferences, updateMyPreferences, UserPreferences } from '../../api/settings.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
-
-interface GroupState {
-  push: boolean;
-  inApp: boolean;
-}
-
-const GROUPS: { key: string; title: string; description: string }[] = [
-  { key: 'stock', title: 'Low Stock', description: 'Items falling below their minimum level' },
-  { key: 'expiry', title: 'Expiry Alerts', description: 'Batches approaching or past expiry' },
-  { key: 'payment', title: 'Payments', description: 'Supplier dues and payment confirmations' },
-  { key: 'sale', title: 'Sales Activity', description: 'Completed invoices and refunds' },
-  { key: 'security', title: 'Security', description: 'New device logins and lockouts' },
-];
 
 export const NotificationPrefsScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
+  const { data: prefs, loading, error } = useApiOnce(getMyPreferences);
+
+  if (loading || !prefs) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Notification Settings" onBack={() => navigation.goBack()} />
+        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  return <NotificationPrefsForm initial={prefs} />;
+};
+
+const NotificationPrefsForm: React.FC<{ initial: UserPreferences }> = ({ initial }) => {
+  const { themeColors: c } = useAppTheme();
+  const navigation = useNavigation<Nav>();
   const toast = useToast();
-  const [state, setState] = useState<Record<string, GroupState>>(() =>
-    Object.fromEntries(
-      GROUPS.map((g) => [g.key, { push: true, inApp: g.key !== 'sale' }]),
-    ),
-  );
+  const [prefs, setPrefs] = useState(initial);
+  const [saving, setSaving] = useState(false);
 
-  const dirty = useMemo(
-    () => GROUPS.some((g) => !state[g.key]?.push || state[g.key]?.inApp),
-    [state],
-  );
+  const dirty = (Object.keys(prefs) as (keyof UserPreferences)[]).some((k) => prefs[k] !== initial[k]);
 
-  const setGroup = (key: string, patch: Partial<GroupState>) =>
-    setState((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+  const save = async () => {
+    setSaving(true);
+    try {
+      await updateMyPreferences(prefs);
+      toast.show('Notification preferences saved');
+      navigation.goBack();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save preferences', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader title="Notification Settings" onBack={() => navigation.goBack()} />
       <KeyboardAwareScreen topSpacing={12} bottomSpacing={24} includeTopInset={false}>
-        {GROUPS.map((g) => (
-          <Card key={g.key} style={styles.card}>
-            <SectionHeader title={g.title} />
-            <Text style={[styles.groupDesc, { color: c.textSecondary }]}>{g.description}</Text>
-            <ToggleRow
-              label="Push notifications"
-              description="Delivered even when the app is closed"
-              value={state[g.key]?.push ?? true}
-              onChange={(v) => setGroup(g.key, { push: v })}
-            />
-            <ToggleRow
-              label="In-app alerts"
-              description="Shown in the notification center"
-              value={state[g.key]?.inApp ?? true}
-              onChange={(v) => setGroup(g.key, { inApp: v })}
-            />
-          </Card>
-        ))}
+        <Card style={styles.card}>
+          <SectionHeader title="Delivery" />
+          <ToggleRow
+            label="Push notifications"
+            description="Delivered even when the app is closed"
+            value={prefs.pushEnabled}
+            onChange={(v) => setPrefs((p) => ({ ...p, pushEnabled: v }))}
+          />
+        </Card>
+
+        <Card style={styles.card}>
+          <SectionHeader title="Alert Categories" />
+          <ToggleRow
+            label="Low Stock"
+            description="Items falling below their minimum level"
+            value={prefs.notifyLowStock}
+            onChange={(v) => setPrefs((p) => ({ ...p, notifyLowStock: v }))}
+          />
+          <ToggleRow
+            label="Expiry Alerts"
+            description="Batches approaching or past expiry"
+            value={prefs.notifyExpiry}
+            onChange={(v) => setPrefs((p) => ({ ...p, notifyExpiry: v }))}
+          />
+          <ToggleRow
+            label="Payments"
+            description="Supplier dues and payment confirmations"
+            value={prefs.notifyPaymentDue}
+            onChange={(v) => setPrefs((p) => ({ ...p, notifyPaymentDue: v }))}
+          />
+          <ToggleRow
+            label="Security"
+            description="New device logins and lockouts"
+            value={prefs.notifySecurity}
+            onChange={(v) => setPrefs((p) => ({ ...p, notifySecurity: v }))}
+          />
+        </Card>
 
         <Button
           title={dirty ? 'Save Preferences' : 'Saved'}
           disabled={!dirty}
-          onPress={() => {
-            toast.show('Notification preferences saved');
-            navigation.goBack();
-          }}
+          loading={saving}
+          onPress={save}
         />
       </KeyboardAwareScreen>
     </View>
@@ -83,12 +118,10 @@ export const NotificationPrefsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24, paddingTop: 24 },
   card: {
     padding: 16,
     marginBottom: 14,
-  },
-  groupDesc: {
-    fontSize: 12,
-    marginBottom: 6,
   },
 });

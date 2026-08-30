@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -10,12 +10,26 @@ import { StatusPill } from '../../components/StatusPill';
 import { EmptyState } from '../../components/EmptyState';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import { expiredBatches, expiringBatches, medicineById, unreadCount } from '../../data/store';
 import { daysUntil, formatDate, formatMoney } from '../../utils/format';
 import { Batch } from '../../types';
+import { useApi } from '../../api/hooks';
+import { getExpiredBatches, getExpiringSoonBatches } from '../../api/inventory.api';
+import { listMedicines } from '../../api/medicines.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 type Tab = 'expired' | '30' | '90';
+
+async function loadExpiryData() {
+  const [expired, exp90, { items: medicines }, notifs] = await Promise.all([
+    getExpiredBatches(),
+    getExpiringSoonBatches(90),
+    listMedicines({ limit: 500 }),
+    listNotifications(true),
+  ]);
+  const exp30 = exp90.filter((b) => daysUntil(b.expiry) <= 30);
+  return { expired, exp30, exp90, medById: new Map(medicines.map((m) => [m.id, m])), unread: notifs.unreadCount };
+}
 
 export const ExpiryScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
@@ -23,13 +37,19 @@ export const ExpiryScreen: React.FC = () => {
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('expired');
 
-  const expired = expiredBatches();
-  const exp30 = expiringBatches(30);
-  const exp90 = expiringBatches(90).filter((b) => daysUntil(b.expiry) > 30);
+  const { data, loading } = useApi(loadExpiryData);
 
-  const data: Batch[] = tab === 'expired' ? expired : tab === '30' ? exp30 : exp90;
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+  if (!data) return null;
 
-  const disposalValue = data.reduce((s, b) => s + b.quantity * b.purchasePrice, 0);
+  const rows: Batch[] = tab === 'expired' ? data.expired : tab === '30' ? data.exp30 : data.exp90;
+  const disposalValue = rows.reduce((s, b) => s + b.quantity * b.purchasePrice, 0);
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -37,15 +57,15 @@ export const ExpiryScreen: React.FC = () => {
         title="Expiry Management"
         subtitle="FEFO enforced — expired sales are blocked"
         onBack={() => navigation.goBack()}
-        bellCount={unreadCount()}
+        bellCount={data.unread}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <View style={styles.tabs}>
         <SegmentedTabs
           tabs={[
-            { key: 'expired', label: 'Expired', count: expired.length },
-            { key: '30', label: 'Expiring 30d', count: exp30.length },
-            { key: '90', label: 'Expiring 90d', count: exp90.length },
+            { key: 'expired', label: 'Expired', count: data.expired.length },
+            { key: '30', label: 'Expiring 30d', count: data.exp30.length },
+            { key: '90', label: 'Expiring 90d', count: data.exp90.length },
           ]}
           active={tab}
           onChange={(k) => setTab(k as Tab)}
@@ -53,14 +73,14 @@ export const ExpiryScreen: React.FC = () => {
       </View>
 
       <FlatList
-        data={data}
+        data={rows}
         keyExtractor={(b) => b.id}
         contentContainerStyle={styles.list}
         ListHeaderComponent={
-          data.length > 0 ? (
+          rows.length > 0 ? (
             <View style={[styles.summary, { backgroundColor: tab === 'expired' ? c.errorLight : c.warningLight }]}>
               <Text style={[styles.summaryText, { color: tab === 'expired' ? c.error : c.warningText }]}>
-                {data.length} batches · {data.reduce((s, b) => s + b.quantity, 0)} units at risk
+                {rows.length} batches · {rows.reduce((s, b) => s + b.quantity, 0)} units at risk
               </Text>
               <Text style={[styles.summarySub, { color: tab === 'expired' ? c.error : c.warningText }]}>
                 Stock value {formatMoney(disposalValue, 0)}
@@ -69,7 +89,7 @@ export const ExpiryScreen: React.FC = () => {
           ) : undefined
         }
         renderItem={({ item: b }) => {
-          const med = medicineById(b.medicineId);
+          const med = data.medById.get(b.medicineId);
           const days = daysUntil(b.expiry);
           return (
             <Pressable onPress={() => navigation.navigate('BatchDetail', { id: b.id })} accessibilityRole="button">
@@ -104,7 +124,7 @@ export const ExpiryScreen: React.FC = () => {
         }
         ListFooterComponent={
           <Text style={[styles.footerNote, { color: c.textSecondary }]}>
-            {user?.role === 'admin' && data.length > 0
+            {user?.role === 'admin' && rows.length > 0
               ? 'Open a batch to record disposal — every disposal is audit-logged.'
               : 'Expired batches are automatically blocked at POS.'}
           </Text>
@@ -116,6 +136,7 @@ export const ExpiryScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   tabs: {
     paddingHorizontal: 16,
     paddingTop: 12,

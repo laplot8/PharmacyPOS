@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -14,8 +14,10 @@ import { Icon } from '../../components/Icon';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { brands, categories, medicines, manufacturers, upsertCatalogItem } from '../../data/store';
 import { IconName } from '../../components/Icon';
+import { useApi } from '../../api/hooks';
+import { listMedicines } from '../../api/medicines.api';
+import { categoriesApi, brandsApi, manufacturersApi } from '../../api/catalog.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 type Kind = 'category' | 'brand' | 'manufacturer';
@@ -26,6 +28,18 @@ const TABS = [
   { key: 'manufacturer', label: 'Manufacturers' },
 ];
 
+const API_BY_KIND = { category: categoriesApi, brand: brandsApi, manufacturer: manufacturersApi };
+
+async function loadCatalog() {
+  const [categories, brands, manufacturers, { items: medicines }] = await Promise.all([
+    categoriesApi.list(),
+    brandsApi.list(),
+    manufacturersApi.list(),
+    listMedicines({ limit: 500 }),
+  ]);
+  return { categories, brands, manufacturers, medicines };
+}
+
 export const CatalogScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
@@ -33,39 +47,33 @@ export const CatalogScreen: React.FC = () => {
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
 
+  const { data, loading, reload } = useApi(loadCatalog);
+
   const [tab, setTab] = useState<Kind>('category');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editId, setEditId] = useState<string | undefined>();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
 
   const counts = useMemo(
     () => ({
-      category: (id: string) => medicines.filter((m) => m.categoryId === id).length,
-      brand: (id: string) => medicines.filter((m) => m.brandId === id).length,
-      manufacturer: (id: string) => medicines.filter((m) => m.manufacturerId === id).length,
+      category: (id: string) => data?.medicines.filter((m) => m.categoryId === id).length ?? 0,
+      brand: (id: string) => data?.medicines.filter((m) => m.brandId === id).length ?? 0,
+      manufacturer: (id: string) => data?.medicines.filter((m) => m.manufacturerId === id).length ?? 0,
     }),
-    [],
+    [data],
   );
 
   const openEditor = (id?: string) => {
     let existingName = '';
     let existingDesc = '';
-    if (id) {
-      if (tab === 'category') {
-        const it = categories.find((x) => x.id === id);
-        existingName = it?.name ?? '';
-        existingDesc = it?.description ?? '';
-      } else if (tab === 'brand') {
-        const it = brands.find((x) => x.id === id);
-        existingName = it?.name ?? '';
-        existingDesc = it?.description ?? '';
-      } else {
-        const it = manufacturers.find((x) => x.id === id);
-        existingName = it?.name ?? '';
-        existingDesc = it?.country ?? '';
-      }
+    if (id && data) {
+      const list = tab === 'category' ? data.categories : tab === 'brand' ? data.brands : data.manufacturers;
+      const it = list.find((x) => x.id === id);
+      existingName = it?.name ?? '';
+      existingDesc = (it as { description?: string }).description ?? '';
     }
     setEditId(id);
     setName(existingName);
@@ -74,22 +82,41 @@ export const CatalogScreen: React.FC = () => {
     setEditorOpen(true);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!name.trim()) {
       setError('Name is required');
       return;
     }
-    upsertCatalogItem(tab, { id: editId, name: name.trim(), description: description.trim() || undefined });
-    toast.show(editId ? 'Updated' : 'Added to catalog');
-    setEditorOpen(false);
+    setSaving(true);
+    try {
+      const api = API_BY_KIND[tab];
+      if (editId) await api.update(editId, { name: name.trim(), description: description.trim() || undefined });
+      else await api.create({ name: name.trim(), description: description.trim() || undefined });
+      toast.show(editId ? 'Updated' : 'Added to catalog');
+      setEditorOpen(false);
+      reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save');
+    } finally {
+      setSaving(false);
+    }
   };
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+  if (!data) return null;
 
   const rows =
     tab === 'category'
-      ? categories.map((x) => ({ id: x.id, name: x.name, sub: x.description, meta: counts.category(x.id) }))
+      ? data.categories.map((x) => ({ id: x.id, name: x.name, sub: x.description, meta: counts.category(x.id) }))
       : tab === 'brand'
-        ? brands.map((x) => ({ id: x.id, name: x.name, sub: x.description, meta: counts.brand(x.id) }))
-        : manufacturers.map((x) => ({ id: x.id, name: x.name, sub: x.country, meta: counts.manufacturer(x.id) }));
+        ? data.brands.map((x) => ({ id: x.id, name: x.name, sub: x.description, meta: counts.brand(x.id) }))
+        : data.manufacturers.map((x) => ({ id: x.id, name: x.name, sub: undefined as string | undefined, meta: counts.manufacturer(x.id) }));
 
   const icons: Record<Kind, IconName> = { category: 'tag', brand: 'verified', manufacturer: 'store' };
   const entityLabel = tab === 'category' ? 'Category' : tab === 'brand' ? 'Brand' : 'Manufacturer';
@@ -136,14 +163,14 @@ export const CatalogScreen: React.FC = () => {
           error={error}
         />
         <Input
-          label={tab === 'manufacturer' ? 'Country' : 'Description'}
+          label="Description"
           value={description}
           onChangeText={setDescription}
-          placeholder={tab === 'manufacturer' ? 'e.g. Pakistan' : 'Short description (optional)'}
+          placeholder="Short description (optional)"
         />
         <View style={styles.modalActions}>
-          <Button title="Save" onPress={save} />
-          <Button title="Cancel" variant="ghost" onPress={() => setEditorOpen(false)} />
+          <Button title="Save" onPress={save} loading={saving} />
+          <Button title="Cancel" variant="ghost" onPress={() => setEditorOpen(false)} disabled={saving} />
         </View>
       </AppModal>
     </View>
@@ -152,6 +179,7 @@ export const CatalogScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   tabs: {
     paddingHorizontal: 16,
     paddingTop: 12,

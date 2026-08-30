@@ -9,6 +9,7 @@ import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Card } from '../../components/Card';
+import { OtpInput } from '../../components/OtpInput';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
@@ -26,6 +27,10 @@ export const SignInScreen: React.FC<Props> = ({ navigation }) => {
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const passwordRef = useRef<TextInputInstance>(null);
 
+  // Set once the server responds `requiresTwoFactor` — swaps the card to a 6-digit code prompt.
+  const [needsTwoFactor, setNeedsTwoFactor] = useState(false);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+
   const validate = () => {
     const next: typeof errors = {};
     const value = email.trim();
@@ -42,9 +47,25 @@ export const SignInScreen: React.FC<Props> = ({ navigation }) => {
     if (!validate()) return;
     setLoading(true);
     try {
-      await signIn(email, password);
+      const result = await signIn(email, password);
+      if (result.requiresTwoFactor) {
+        setNeedsTwoFactor(true);
+        toast.show('Enter your 6-digit authenticator code', 'info');
+      }
     } catch (e) {
       toast.show(e instanceof Error ? e.message : 'Sign in failed', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyTwoFactor = async () => {
+    if (loading || twoFactorCode.length < 6) return;
+    setLoading(true);
+    try {
+      await signIn(email, password, twoFactorCode);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Invalid code', 'error');
     } finally {
       setLoading(false);
     }
@@ -59,67 +80,86 @@ export const SignInScreen: React.FC<Props> = ({ navigation }) => {
             Pharmatech <Text style={{ color: colors.primary }}>POS</Text>
           </Text>
         </View>
-        <Text style={[styles.title, { color: colors.text }]}>Welcome Back</Text>
+        <Text style={[styles.title, { color: colors.text }]}>{needsTwoFactor ? 'Two-Factor Code' : 'Welcome Back'}</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Sign in to your pharmacy workspace
+          {needsTwoFactor ? 'Enter the code from your authenticator app' : 'Sign in to your pharmacy workspace'}
         </Text>
       </View>
 
-      <Card style={styles.cardForm}>
-        <Input
-          label="Email or Phone"
-          required
-          placeholder="you@pharmacy.com"
-          value={email}
-          onChangeText={setEmail}
-          leftIcon="mail"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="username"
-          textContentType="username"
-          returnKeyType="next"
-          onSubmitEditing={() => passwordRef.current?.focus()}
-          submitBehavior="submit"
-          editable={!loading}
-          error={errors.email}
-        />
-        <Input
-          ref={passwordRef}
-          label="Password"
-          required
-          placeholder="Enter your password"
-          value={password}
-          onChangeText={setPassword}
-          leftIcon="lock"
-          secureTextEntry
-          autoComplete="password"
-          textContentType="password"
-          returnKeyType="go"
-          onSubmitEditing={handleSignIn}
-          editable={!loading}
-          error={errors.password}
-        />
-
-        <View style={styles.row}>
-          <Checkbox
-            checked={remember}
-            onPress={() => setRemember((v) => !v)}
-            label="Remember me"
-          />
+      {needsTwoFactor ? (
+        <Card style={styles.cardForm}>
+          <OtpInput length={6} value={twoFactorCode} onChangeText={setTwoFactorCode} editable={!loading} />
+          <View style={styles.buttonWrap}>
+            <Button title="Verify & Sign In" onPress={handleVerifyTwoFactor} loading={loading} disabled={twoFactorCode.length < 6} />
+          </View>
           <Text
-            style={[styles.forgotLink, { color: colors.primary }]}
-            onPress={() => navigation.navigate('ForgotPassword')}
+            style={[styles.forgotLink, styles.backLink, { color: colors.primary }]}
+            onPress={() => {
+              setNeedsTwoFactor(false);
+              setTwoFactorCode('');
+            }}
             accessibilityRole="button"
           >
-            Forgot Password?
+            Back to sign in
           </Text>
-        </View>
+        </Card>
+      ) : (
+        <Card style={styles.cardForm}>
+          <Input
+            label="Email or Phone"
+            required
+            placeholder="you@pharmacy.com"
+            value={email}
+            onChangeText={setEmail}
+            leftIcon="mail"
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            textContentType="username"
+            returnKeyType="next"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+            submitBehavior="submit"
+            editable={!loading}
+            error={errors.email}
+          />
+          <Input
+            ref={passwordRef}
+            label="Password"
+            required
+            placeholder="Enter your password"
+            value={password}
+            onChangeText={setPassword}
+            leftIcon="lock"
+            secureTextEntry
+            autoComplete="password"
+            textContentType="password"
+            returnKeyType="go"
+            onSubmitEditing={handleSignIn}
+            editable={!loading}
+            error={errors.password}
+          />
 
-        <View style={styles.buttonWrap}>
-          <Button title="Sign In" onPress={handleSignIn} loading={loading} />
-        </View>
-      </Card>
+          <View style={styles.row}>
+            <Checkbox
+              checked={remember}
+              onPress={() => setRemember((v) => !v)}
+              label="Remember me"
+            />
+            <Text
+              style={[styles.forgotLink, { color: colors.primary }]}
+              onPress={() => navigation.navigate('ForgotPassword')}
+              accessibilityRole="button"
+            >
+              Forgot Password?
+            </Text>
+          </View>
+
+          <View style={styles.buttonWrap}>
+            <Button title="Sign In" onPress={handleSignIn} loading={loading} />
+          </View>
+        </Card>
+      )}
 
       <View style={styles.footer}>
         <Text style={[styles.footerText, { color: colors.textSecondary }]}>
@@ -185,6 +225,10 @@ const styles = StyleSheet.create({
   forgotLink: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  backLink: {
+    textAlign: 'center',
+    marginTop: 16,
   },
   buttonWrap: {
     marginTop: 8,

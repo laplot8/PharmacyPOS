@@ -9,6 +9,7 @@ export interface AppUser {
   status: 'active' | 'inactive';
   lastLogin?: string;
   createdAt: string;
+  twoFactorEnabled?: boolean;
 }
 
 /** Alias used across the data layer / user management module. */

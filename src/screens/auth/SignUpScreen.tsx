@@ -10,13 +10,15 @@ import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Card } from '../../components/Card';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
-import { AppModal } from '../../components/AppModal';
-import { OtpVerifyModal } from '../../components/OtpVerifyModal';
+import { useAuth } from '../../auth/AuthContext';
+import { useToast } from '../../components/Toast';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'SignUp'>;
 
 export const SignUpScreen: React.FC<Props> = ({ navigation }) => {
   const { themeColors: colors } = useAppTheme();
+  const { signUp } = useAuth();
+  const toast = useToast();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -25,7 +27,6 @@ export const SignUpScreen: React.FC<Props> = ({ navigation }) => {
   const [agree, setAgree] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [otpModalVisible, setOtpModalVisible] = useState(false);
 
   const emailRef = useRef<TextInputInstance>(null);
   const phoneRef = useRef<TextInputInstance>(null);
@@ -46,19 +47,18 @@ export const SignUpScreen: React.FC<Props> = ({ navigation }) => {
     return Object.keys(next).length === 0;
   };
 
-  const handleSignUp = () => {
+  const handleSignUp = async () => {
     if (loading) return;
     if (!validate()) return;
     setLoading(true);
-    setTimeout(() => {
+    try {
+      await signUp(name.trim(), email.trim(), phone.trim(), password);
+      // AuthContext now holds the new user — RootNavigator swaps to the Main app on its own.
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Sign up failed', 'error');
+    } finally {
       setLoading(false);
-      setOtpModalVisible(true);
-    }, 900);
-  };
-
-  const handleVerified = () => {
-    setOtpModalVisible(false);
-    navigation.replace('SignIn');
+    }
   };
 
   return (
@@ -206,15 +206,6 @@ export const SignUpScreen: React.FC<Props> = ({ navigation }) => {
       <Text style={[styles.version, { color: colors.textDisabled }]}>
         Pharmatech POS · v1.0.0
       </Text>
-
-      <AppModal visible={otpModalVisible} onClose={() => setOtpModalVisible(false)}>
-        <OtpVerifyModal
-          visible={otpModalVisible}
-          email={email}
-          onClose={() => setOtpModalVisible(false)}
-          onVerified={handleVerified}
-        />
-      </AppModal>
     </KeyboardAwareScreen>
   );
 };

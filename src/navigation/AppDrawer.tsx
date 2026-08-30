@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Animated, Easing, Platform, Pressable, ScrollView,
   StatusBar, StyleSheet, Text, useWindowDimensions, View,
@@ -8,7 +8,6 @@ import { useAppTheme } from '../theme';
 import { Icon, IconName } from '../components/Icon';
 import { Logo } from '../components/Logo';
 import { Avatar } from '../components/Avatar';
-import { AppModal } from '../components/AppModal';
 import { StatusPill } from '../components/StatusPill';
 import { useDrawer } from './DrawerContext';
 import { navigateFromDrawer } from './navigationRef';
@@ -84,12 +83,11 @@ const SECTIONS: DrawerSection[] = [
 export const AppDrawer: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const { visible, route, close } = useDrawer();
-  const { user, switchRole, signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const drawerWidth = Math.min(windowWidth * 0.84, 320);
   const progress = useRef(new Animated.Value(0)).current;
-  const [roleModal, setRoleModal] = useState(false);
   const unread = unreadCount();
 
   useEffect(() => {
@@ -107,13 +105,6 @@ export const AppDrawer: React.FC = () => {
   const handleNavigate = (name: keyof MainStackParamList) => {
     close();
     navigateFromDrawer(name);
-  };
-
-  const handleRole = (role: UserRole) => {
-    setRoleModal(false);
-    switchRole(role);
-    close();
-    navigateFromDrawer('Dashboard');
   };
 
   return (
@@ -142,12 +133,7 @@ export const AppDrawer: React.FC = () => {
           </View>
         </View>
 
-        <Pressable
-          style={[styles.userCard, { backgroundColor: c.background, borderColor: c.border }]}
-          onPress={() => setRoleModal(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Switch preview role"
-        >
+        <View style={[styles.userCard, { backgroundColor: c.background, borderColor: c.border }]}>
           <Avatar name={user?.name ?? 'U'} size={42} />
           <View style={styles.userTexts}>
             <Text style={[styles.userName, { color: c.text }]} numberOfLines={1}>{user?.name}</Text>
@@ -156,8 +142,7 @@ export const AppDrawer: React.FC = () => {
               label={user?.role === 'admin' ? 'Administrator' : 'Cashier'}
             />
           </View>
-          <Icon name="chevron-down" size={17} color={c.textSecondary} />
-        </Pressable>
+        </View>
 
         <ScrollView
           style={styles.scroll}
@@ -219,45 +204,10 @@ export const AppDrawer: React.FC = () => {
           </Pressable>
         </View>
       </Animated.View>
-
-      <AppModal visible={roleModal} onClose={() => setRoleModal(false)}>
-        <Text style={[styles.modalTitle, { color: c.text }]}>Demo Mode</Text>
-        <Text style={[styles.modalSub, { color: c.textSecondary }]}>
-          Preview the app with a different role. This switch is for UI review only —
-          Week 2 replaces it with real accounts.
-        </Text>
-        <View style={styles.roleOptions}>
-          {(['admin', 'cashier'] as UserRole[]).map((role) => {
-            const active = user?.role === role;
-            return (
-              <Pressable
-                key={role}
-                onPress={() => handleRole(role)}
-                style={({ pressed }) => [
-                  styles.roleOption,
-                  {
-                    borderColor: active ? c.primary : c.border,
-                    backgroundColor: active ? c.primaryLight : pressed ? c.background : c.surface,
-                  },
-                ]}
-                accessibilityRole="button"
-              >
-                <Icon name={role === 'admin' ? 'shield' : 'user'} size={20} color={active ? c.primary : c.textSecondary} />
-                <Text style={[styles.roleLabel, { color: c.text }]}>
-                  {role === 'admin' ? 'Administrator' : 'Cashier'}
-                </Text>
-                {active ? <Icon name="check" size={18} color={c.primary} /> : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      </AppModal>
     </View>
   );
 };
 
-// Demo role preview modal lives at the bottom of this file; real sign-out is
-// wired through useAuth() above.
 const styles = StyleSheet.create({
   overlayActive: {
     pointerEvents: 'auto',
@@ -377,32 +327,5 @@ const styles = StyleSheet.create({
   signOutText: {
     fontSize: 14,
     fontWeight: '700',
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  modalSub: {
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 4,
-    marginBottom: 16,
-  },
-  roleOptions: {
-    gap: 10,
-  },
-  roleOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderWidth: 1.5,
-    borderRadius: 14,
-    padding: 14,
-  },
-  roleLabel: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '600',
   },
 });

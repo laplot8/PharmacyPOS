@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '../../theme';
 import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icon';
@@ -8,7 +8,7 @@ import { SearchInput } from '../../components/SearchInput';
 import { Input } from '../../components/Input';
 import { Avatar } from '../../components/Avatar';
 import { Customer } from '../../types';
-import { customers, upsertCustomer } from '../../data/store';
+import { listCustomers, createCustomer } from '../../api/customers.api';
 import { isValidPhone } from '../../utils/validators';
 
 interface CustomerPickerModalProps {
@@ -27,6 +27,20 @@ export const CustomerPickerModal: React.FC<CustomerPickerModalProps> = ({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
+  const [saving, setSaving] = useState(false);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    setLoading(true);
+    const handle = setTimeout(() => {
+      listCustomers(query.trim() || undefined)
+        .then(setCustomers)
+        .finally(() => setLoading(false));
+    }, 250);
+    return () => clearTimeout(handle);
+  }, [visible, query]);
 
   const reset = () => {
     setQuery('');
@@ -41,23 +55,24 @@ export const CustomerPickerModal: React.FC<CustomerPickerModalProps> = ({
     onClose();
   };
 
-  const filtered = customers.filter((cu) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return cu.name.toLowerCase().includes(q) || cu.phone.includes(q);
-  });
-
-  const saveNew = () => {
+  const saveNew = async () => {
     const next: typeof errors = {};
     if (!name.trim()) next.name = 'Name is required';
     if (!phone.trim()) next.phone = 'Phone is required';
     else if (!isValidPhone(phone)) next.phone = 'Enter a valid phone number';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
-    const created = upsertCustomer({ name: name.trim(), phone: phone.trim() });
-    reset();
-    onSelect(created);
-    onClose();
+    setSaving(true);
+    try {
+      const created = await createCustomer({ name: name.trim(), phone: phone.trim() });
+      reset();
+      onSelect(created);
+      onClose();
+    } catch (e) {
+      setErrors({ name: e instanceof Error ? e.message : 'Could not save customer' });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -76,15 +91,16 @@ export const CustomerPickerModal: React.FC<CustomerPickerModalProps> = ({
           <Input label="Full Name" required value={name} onChangeText={setName} leftIcon="user" placeholder="Customer name" error={errors.name} />
           <Input label="Phone Number" required value={phone} onChangeText={setPhone} leftIcon="phone" placeholder="03XX-XXXXXXX" keyboardType="phone-pad" error={errors.phone} />
           <View style={styles.actions}>
-            <Button title="Save & Select" onPress={saveNew} />
-            <Button title="Cancel" variant="ghost" onPress={() => setAdding(false)} />
+            <Button title="Save & Select" onPress={saveNew} loading={saving} />
+            <Button title="Cancel" variant="ghost" onPress={() => setAdding(false)} disabled={saving} />
           </View>
         </View>
       ) : (
         <View>
           <SearchInput value={query} onChangeText={setQuery} placeholder="Search name or phone..." />
+          {loading ? <ActivityIndicator color={c.primary} style={styles.loading} /> : null}
           <FlatList
-            data={filtered}
+            data={customers}
             keyExtractor={(item) => item.id}
             style={styles.list}
             keyboardShouldPersistTaps="handled"
@@ -139,6 +155,9 @@ const styles = StyleSheet.create({
   list: {
     marginTop: 10,
     maxHeight: 320,
+  },
+  loading: {
+    marginTop: 12,
   },
   row: {
     flexDirection: 'row',

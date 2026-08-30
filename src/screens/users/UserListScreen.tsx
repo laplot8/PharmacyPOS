@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,8 +11,9 @@ import { SearchInput } from '../../components/SearchInput';
 import { FAB } from '../../components/FAB';
 import { EmptyState } from '../../components/EmptyState';
 import { MainStackParamList } from '../../navigation/types';
-import { users } from '../../data/store';
 import { timeAgo } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { listUsers } from '../../api/users.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -21,16 +22,20 @@ export const UserListScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const [query, setQuery] = useState('');
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return users.filter(
-      (u) => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q),
+  const { data: users, loading } = useApi(() => listUsers(query.trim() ? { q: query.trim() } : undefined), [query]);
+  const rows = users ?? [];
+
+  if (loading && !users) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
     );
-  }, [query]);
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
-      <AppHeader title="User Management" subtitle={`${users.length} team members`} onBack={() => navigation.goBack()} />
+      <AppHeader title="User Management" subtitle={`${rows.length} team members`} onBack={() => navigation.goBack()} />
       <View style={styles.controls}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search name or email..." />
       </View>
@@ -69,6 +74,7 @@ export const UserListScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,

@@ -1,13 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '../../theme';
 import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icon';
 import { Button } from '../../components/Button';
 import { StatusPill } from '../../components/StatusPill';
 import { Medicine, Batch } from '../../types';
-import { sellableBatches } from '../../data/store';
+import { listBatches } from '../../api/batches.api';
 import { daysUntil, formatDate, formatMoney } from '../../utils/format';
+
+/** Sellable = active status, not expired, in stock — FEFO order (soonest expiry first). Mirrors the backend's own `getSellableBatches`. */
+function sellable(batches: Batch[]): Batch[] {
+  return batches
+    .filter((b) => b.quantity > 0 && daysUntil(b.expiry) >= 0)
+    .sort((a, b) => a.expiry.localeCompare(b.expiry));
+}
 
 interface BatchSelectModalProps {
   visible: boolean;
@@ -24,13 +31,19 @@ export const BatchSelectModal: React.FC<BatchSelectModalProps> = ({
   const [batches, setBatches] = useState<Batch[]>([]);
   const [selected, setSelected] = useState<Batch | null>(null);
   const [qty, setQty] = useState(1);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (visible && medicine) {
-      const available = sellableBatches(medicine.id);
-      setBatches(available);
-      setSelected(available[0] ?? null);
-      setQty(1);
+      setLoading(true);
+      listBatches({ medicineId: medicine.id, status: 'active' })
+        .then((raw) => {
+          const available = sellable(raw);
+          setBatches(available);
+          setSelected(available[0] ?? null);
+          setQty(1);
+        })
+        .finally(() => setLoading(false));
     }
   }, [visible, medicine]);
 
@@ -69,7 +82,9 @@ export const BatchSelectModal: React.FC<BatchSelectModalProps> = ({
       <Text style={[styles.sectionLabel, { color: c.textSecondary }]}>
         Available batches (FEFO — first expiring first)
       </Text>
-      {batches.length === 0 ? (
+      {loading ? (
+        <ActivityIndicator color={c.primary} style={styles.loading} />
+      ) : batches.length === 0 ? (
         <Text style={[styles.empty, { color: c.error }]}>No sellable batches in stock.</Text>
       ) : (
         <View style={styles.batchList}>
@@ -221,6 +236,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     paddingVertical: 8,
+  },
+  loading: {
+    paddingVertical: 16,
   },
   qtyRow: {
     flexDirection: 'row',

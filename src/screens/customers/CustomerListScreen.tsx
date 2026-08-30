@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,8 +11,9 @@ import { FAB } from '../../components/FAB';
 import { EmptyState } from '../../components/EmptyState';
 import { CustomerFormModal } from './CustomerFormModal';
 import { MainStackParamList } from '../../navigation/types';
-import { customers, sales, unreadCount } from '../../data/store';
-import { formatMoney, timeAgo } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { listCustomers } from '../../api/customers.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -22,49 +23,46 @@ export const CustomerListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return customers
-      .filter((cu) => !q || cu.name.toLowerCase().includes(q) || cu.phone.includes(q))
-      .map((cu) => {
-        const purchasesFor = sales.filter((s) => s.customerId === cu.id);
-        return {
-          customer: cu,
-          purchases: purchasesFor.length,
-          spent: purchasesFor.reduce((s, x) => s + x.total, 0),
-          lastVisit: purchasesFor[0]?.at,
-        };
-      });
+  const { data, loading, reload } = useApi(async () => {
+    const [customers, notifs] = await Promise.all([listCustomers(query.trim() || undefined), listNotifications(true)]);
+    return { customers, unread: notifs.unreadCount };
   }, [query]);
+
+  const customers = data?.customers ?? [];
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader
         title="Customers"
         subtitle={`${customers.length} registered customers`}
-        bellCount={unreadCount()}
+        bellCount={data?.unread ?? 0}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <View style={styles.controls}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search name or phone..." />
       </View>
       <FlatList
-        data={rows}
-        keyExtractor={(r) => r.customer.id}
+        data={customers}
+        keyExtractor={(cu) => cu.id}
         contentContainerStyle={styles.list}
-        renderItem={({ item: r }) => (
-          <Pressable onPress={() => navigation.navigate('CustomerProfile', { id: r.customer.id })} accessibilityRole="button">
+        renderItem={({ item: cu }) => (
+          <Pressable onPress={() => navigation.navigate('CustomerProfile', { id: cu.id })} accessibilityRole="button">
             <Card style={styles.row}>
-              <Avatar name={r.customer.name} size={42} tone={r.customer.loyaltyPoints > 300 ? 'warning' : 'primary'} />
+              <Avatar name={cu.name} size={42} tone={cu.loyaltyPoints > 300 ? 'warning' : 'primary'} />
               <View style={styles.rowTexts}>
-                <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{r.customer.name}</Text>
-                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                  {r.customer.phone} · {r.purchases} sales{r.lastVisit ? ` · ${timeAgo(r.lastVisit)}` : ''}
-                </Text>
+                <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{cu.name}</Text>
+                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>{cu.phone}</Text>
               </View>
               <View style={styles.rowRight}>
-                <Text style={[styles.spent, { color: c.primaryDark }]}>{formatMoney(r.spent, 0)}</Text>
-                <Text style={[styles.points, { color: c.textSecondary }]}>{r.customer.loyaltyPoints} pts</Text>
+                <Text style={[styles.points, { color: c.textSecondary }]}>{cu.loyaltyPoints} pts</Text>
               </View>
             </Card>
           </Pressable>
@@ -78,13 +76,14 @@ export const CustomerListScreen: React.FC = () => {
         label="Add"
         onPress={() => setFormOpen(true)}
       />
-      <CustomerFormModal visible={formOpen} onClose={() => setFormOpen(false)} />
+      <CustomerFormModal visible={formOpen} onClose={() => setFormOpen(false)} onSaved={() => reload()} />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -113,10 +112,6 @@ const styles = StyleSheet.create({
   },
   rowRight: {
     alignItems: 'flex-end',
-  },
-  spent: {
-    fontSize: 13.5,
-    fontWeight: '800',
   },
   points: {
     fontSize: 11,

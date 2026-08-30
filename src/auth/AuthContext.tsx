@@ -1,80 +1,92 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { AppUser, UserRole } from '../types';
-import { users as mockUsers } from '../data/org';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AppUser } from '../types';
+import * as authApi from '../api/auth.api';
+import { updateMe } from '../api/users.api';
+import { getAccessToken } from '../api/tokenStorage';
+import { registerSessionExpiredHandler } from '../api/client';
+import { disarmBiometricLock } from './appLock';
 
 interface AuthContextValue {
   user: AppUser | null;
-  signIn: (email: string, password: string) => Promise<void>;
-  signOut: () => void;
-  /** Demo-only: preview the app as the other role without signing out. */
-  switchRole: (role: UserRole) => void;
-  updateProfile: (patch: { name?: string; phone?: string }) => void;
+  /** True while the stored token is being validated on app start — render a splash/loader until this clears. */
+  initializing: boolean;
+  /** Resolves `{requiresTwoFactor: true}` (no user set yet) when the account has 2FA on — call again with `twoFactorCode`. */
+  signIn: (email: string, password: string, twoFactorCode?: string) => Promise<{ requiresTwoFactor: boolean }>;
+  signUp: (name: string, email: string, phone: string | undefined, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  updateProfile: (patch: { name?: string; phone?: string }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   user: null,
-  signIn: async () => {},
-  signOut: () => {},
-  switchRole: () => {},
-  updateProfile: () => {},
+  initializing: true,
+  signIn: async () => ({ requiresTwoFactor: false }),
+  signUp: async () => {},
+  signOut: async () => {},
+  updateProfile: async () => {},
 });
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /**
- * Week-1 mock auth: matches the entered email against the demo users list
- * (any password >= 4 chars). Unrecognized emails sign in as a demo Admin.
- * Week 2 replaces this with the real API.
+ * Real auth backed by the backend's `/auth/*` API, including refresh-token rotation (handled
+ * transparently inside `api/client.ts`) and optional TOTP 2FA (`signIn`'s `requiresTwoFactor` leg).
  */
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AppUser | null>(null);
+  const [initializing, setInitializing] = useState(true);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    await wait(900);
-    if (password.trim().length < 4) {
-      throw new Error('Incorrect email or password');
-    }
-    const normalized = email.trim().toLowerCase();
-    const found = mockUsers.find((u) => u.email.toLowerCase() === normalized);
-    if (found) {
-      if (found.status === 'inactive') {
-        throw new Error('This account has been deactivated. Contact your administrator.');
+  const signOut = useCallback(async () => {
+    await authApi.logout();
+    await disarmBiometricLock();
+    setUser(null);
+  }, []);
+
+  // Auto-login: on app start, if a token was persisted from a previous session, validate it
+  // against /auth/me rather than trusting it blindly (it may have expired or the account may
+  // have been deactivated since).
+  useEffect(() => {
+    (async () => {
+      const token = await getAccessToken();
+      if (!token) {
+        setInitializing(false);
+        return;
       }
-      found.lastLogin = new Date().toISOString();
-      setUser({ ...found });
-      return;
-    }
-    const namePart = normalized.split('@')[0]?.replace(/[._-]+/g, ' ') ?? 'Demo User';
-    const name = namePart
-      .split(' ')
-      .filter(Boolean)
-      .map((w) => w[0]?.toUpperCase() + w.slice(1))
-      .join(' ');
-    setUser({
-      id: 'USR-DEMO',
-      name: name || 'Demo User',
-      email: normalized,
-      phone: '',
-      role: 'admin',
-      status: 'active',
-      lastLogin: new Date().toISOString(),
-      createdAt: new Date().toISOString(),
-    });
+      try {
+        const me = await authApi.fetchMe();
+        setUser(me);
+      } catch {
+        await authApi.logout();
+      } finally {
+        setInitializing(false);
+      }
+    })();
   }, []);
 
-  const signOut = useCallback(() => setUser(null), []);
-
-  const switchRole = useCallback((role: UserRole) => {
-    setUser((prev) => (prev ? { ...prev, role } : prev));
+  // Wired so the API client can force a sign-out if a refresh token turns out to be invalid/expired
+  // mid-session (e.g. revoked, or the 30-day refresh window lapsed) — not just on app start.
+  useEffect(() => {
+    registerSessionExpiredHandler(() => setUser(null));
   }, []);
 
-  const updateProfile = useCallback((patch: { name?: string; phone?: string }) => {
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  const signIn = useCallback(async (email: string, password: string, twoFactorCode?: string) => {
+    const result = await authApi.login(email, password, twoFactorCode);
+    if (result.requiresTwoFactor) return { requiresTwoFactor: true };
+    setUser(result.user ?? null);
+    return { requiresTwoFactor: false };
+  }, []);
+
+  const signUp = useCallback(async (name: string, email: string, phone: string | undefined, password: string) => {
+    const newUser = await authApi.register(name, email, phone, password);
+    setUser(newUser);
+  }, []);
+
+  const updateProfile = useCallback(async (patch: { name?: string; phone?: string }) => {
+    const updated = await updateMe(patch);
+    setUser(updated);
   }, []);
 
   const value = useMemo(
-    () => ({ user, signIn, signOut, switchRole, updateProfile }),
-    [user, signIn, signOut, switchRole, updateProfile],
+    () => ({ user, initializing, signIn, signUp, signOut, updateProfile }),
+    [user, initializing, signIn, signUp, signOut, updateProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

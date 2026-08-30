@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,12 +11,15 @@ import { SelectField } from '../../components/SelectField';
 import { SelectModal } from '../../components/SelectModal';
 import { AppModal } from '../../components/AppModal';
 import { Input } from '../../components/Input';
-import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { createPurchase, lowStockMedicines, medicines, stockOf, supplierById, suppliers } from '../../data/store';
-import { PurchaseItem } from '../../types';
+import { Medicine, Supplier } from '../../types';
 import { formatMoney } from '../../utils/format';
+import { useApiOnce } from '../../api/hooks';
+import { listMedicines } from '../../api/medicines.api';
+import { listSuppliers } from '../../api/suppliers.api';
+import { getLowStock } from '../../api/inventory.api';
+import { createPurchase, CreatePurchaseItemInput } from '../../api/purchases.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -28,36 +31,81 @@ interface ItemDraft {
   unitCost: string;
   expiry: string;
   taxRate: number;
+  salePrice: number;
+}
+
+async function loadPurchaseFormData(fromLowStock: boolean) {
+  const [{ items: medicines }, suppliers, lowStock] = await Promise.all([
+    listMedicines({ isActive: true, limit: 500 }),
+    listSuppliers(),
+    fromLowStock ? getLowStock() : Promise.resolve([]),
+  ]);
+  return { medicines, suppliers, lowStock };
 }
 
 export const NewPurchaseScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'NewPurchase'>>();
-  const { user } = useAuth();
+  const fromLowStock = Boolean(route.params?.fromLowStock);
+  const { data, loading, error } = useApiOnce(() => loadPurchaseFormData(fromLowStock), [fromLowStock]);
+
+  if (loading || !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="New Purchase Order" onBack={() => navigation.goBack()} />
+        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  return <NewPurchaseForm fromLowStock={fromLowStock} medicines={data.medicines} suppliers={data.suppliers} lowStock={data.lowStock} />;
+};
+
+const NewPurchaseForm: React.FC<{
+  fromLowStock: boolean;
+  medicines: Medicine[];
+  suppliers: Supplier[];
+  lowStock: { medicineId: string; currentStock: number; lowStockThreshold: number }[];
+}> = ({ fromLowStock, medicines, suppliers, lowStock }) => {
+  const { themeColors: c } = useAppTheme();
+  const navigation = useNavigation<Nav>();
   const toast = useToast();
 
   const [supplierId, setSupplierId] = useState('');
   const [items, setItems] = useState<ItemDraft[]>(() =>
-    route.params?.fromLowStock
-      ? lowStockMedicines().slice(0, 5).map((m, i) => ({
-          medicineId: m.id,
-          name: m.name,
-          batchNo: `NEW-${1000 + i}`,
-          qty: String(Math.max(m.minStockLevel * 2 - stockOf(m.id), 0)),
-          unitCost: String(m.purchasePrice),
-          expiry: '',
-          taxRate: m.taxRate,
-        }))
+    fromLowStock
+      ? lowStock.slice(0, 5).map((r, i) => {
+          const med = medicines.find((m) => m.id === r.medicineId);
+          return {
+            medicineId: r.medicineId,
+            name: med?.name ?? 'Unknown',
+            batchNo: `NEW-${1000 + i}`,
+            qty: String(Math.max(r.lowStockThreshold * 2 - r.currentStock, 0)),
+            unitCost: String(med?.purchasePrice ?? 0),
+            expiry: '',
+            taxRate: med?.taxRate ?? 0,
+            salePrice: med?.salePrice ?? 0,
+          };
+        })
       : [],
   );
   const [discount, setDiscount] = useState('0');
-  const [notes, setNotes] = useState('');
+  const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
   const [supplierPicker, setSupplierPicker] = useState(false);
   const [medicinePicker, setMedicinePicker] = useState(false);
   const [itemEditor, setItemEditor] = useState(false);
   const [draft, setDraft] = useState<ItemDraft | null>(null);
   const [error, setError] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
 
   const totals = useMemo(() => {
     const subtotal = items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.unitCost) || 0), 0);
@@ -70,7 +118,7 @@ export const NewPurchaseScreen: React.FC = () => {
   }, [items, discount]);
 
   const openNewItem = () => {
-    setDraft({ medicineId: '', name: '', batchNo: `NEW-${Math.floor(Math.random() * 9000 + 1000)}`, qty: '', unitCost: '', expiry: '', taxRate: 0 });
+    setDraft({ medicineId: '', name: '', batchNo: `NEW-${Math.floor(Math.random() * 9000 + 1000)}`, qty: '', unitCost: '', expiry: '', taxRate: 0, salePrice: 0 });
     setError(undefined);
     setItemEditor(true);
   };
@@ -96,13 +144,13 @@ export const NewPurchaseScreen: React.FC = () => {
       return;
     }
     const med = medicines.find((m) => m.id === draft.medicineId);
-    const item: ItemDraft = { ...draft, name: med?.name ?? draft.name, taxRate: med?.taxRate ?? 0 };
+    const item: ItemDraft = { ...draft, name: med?.name ?? draft.name, taxRate: med?.taxRate ?? 0, salePrice: med?.salePrice ?? (Number(draft.unitCost) || 0) };
     setItems((prev) => [...prev.filter((i) => i.medicineId !== item.medicineId), item]);
     setItemEditor(false);
     setDraft(null);
   };
 
-  const persist = (status: 'draft' | 'received') => {
+  const persist = async (receiveNow: boolean) => {
     if (!supplierId) {
       toast.show('Select a supplier first', 'error');
       return;
@@ -111,25 +159,29 @@ export const NewPurchaseScreen: React.FC = () => {
       toast.show('Add at least one item', 'error');
       return;
     }
-    const payloadItems: PurchaseItem[] = items.map((i) => ({
+    const payloadItems: CreatePurchaseItemInput[] = items.map((i) => ({
       medicineId: i.medicineId,
-      name: i.name,
-      batchNo: i.batchNo,
-      qty: Number(i.qty) || 0,
-      unitCost: Number(i.unitCost) || 0,
-      expiry: i.expiry.trim(),
-      taxRate: i.taxRate,
+      batchNumber: i.batchNo,
+      quantity: Number(i.qty) || 0,
+      purchasePrice: Number(i.unitCost) || 0,
+      salePrice: i.salePrice || Number(i.unitCost) || 0,
+      expiryDate: i.expiry.trim(),
     }));
-    createPurchase({
-      supplierId,
-      items: payloadItems,
-      discount: Number(discount) || 0,
-      notes: notes.trim() || undefined,
-      status,
-      by: user?.name ?? 'You',
-    });
-    toast.show(status === 'received' ? 'Purchase received — stock updated' : 'Draft saved');
-    navigation.goBack();
+    setSaving(true);
+    try {
+      await createPurchase({
+        supplierId,
+        items: payloadItems,
+        supplierInvoiceNo: supplierInvoiceNo.trim() || undefined,
+        receiveNow,
+      });
+      toast.show(receiveNow ? 'Purchase received — stock updated' : 'Draft saved');
+      navigation.goBack();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save purchase', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -140,16 +192,16 @@ export const NewPurchaseScreen: React.FC = () => {
           <SelectField
             label="Supplier"
             required
-            value={supplierById(supplierId)?.name}
+            value={suppliers.find((s) => s.id === supplierId)?.name}
             placeholder="Select supplier"
             onPress={() => setSupplierPicker(true)}
             leftIcon="store"
           />
           <Input
-            label="Notes"
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Optional notes for this order"
+            label="Supplier Invoice No."
+            value={supplierInvoiceNo}
+            onChangeText={setSupplierInvoiceNo}
+            placeholder="Optional reference from supplier"
           />
         </Card>
 
@@ -163,7 +215,7 @@ export const NewPurchaseScreen: React.FC = () => {
           </View>
           {items.length === 0 ? (
             <Text style={[styles.empty, { color: c.textSecondary }]}>
-              {route.params?.fromLowStock
+              {fromLowStock
                 ? 'Low stock items pre-filled below the minimum — adjust and save.'
                 : 'Add medicines, quantities and expiry dates.'}
             </Text>
@@ -221,8 +273,8 @@ export const NewPurchaseScreen: React.FC = () => {
         </Card>
 
         <View style={styles.actions}>
-          <Button title="Save & Receive Stock" onPress={() => persist('received')} />
-          <Button title="Save as Draft" variant="outline" onPress={() => persist('draft')} />
+          <Button title="Save & Receive Stock" onPress={() => persist(true)} loading={saving} />
+          <Button title="Save as Draft" variant="outline" onPress={() => persist(false)} disabled={saving} />
         </View>
       </ScrollView>
 
@@ -244,7 +296,7 @@ export const NewPurchaseScreen: React.FC = () => {
           const med = medicines.find((m) => m.id === id);
           setDraft((prev) =>
             prev
-              ? { ...prev, medicineId: id, name: med?.name ?? '', unitCost: prev.unitCost || String(med?.purchasePrice ?? ''), taxRate: med?.taxRate ?? 0 }
+              ? { ...prev, medicineId: id, name: med?.name ?? '', unitCost: prev.unitCost || String(med?.purchasePrice ?? ''), taxRate: med?.taxRate ?? 0, salePrice: med?.salePrice ?? 0 }
               : prev,
           );
         }}
@@ -313,6 +365,8 @@ export const NewPurchaseScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24, paddingTop: 24 },
   content: {
     padding: 16,
     paddingBottom: 40,

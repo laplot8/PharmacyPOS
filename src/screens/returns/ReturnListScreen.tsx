@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -13,9 +13,11 @@ import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import { purchaseReturns, saleReturns } from '../../data/store';
 import { formatMoney, timeAgo } from '../../utils/format';
 import { ReturnStatus } from '../../types';
+import { useApi } from '../../api/hooks';
+import { listSaleReturns, listSales } from '../../api/sales.api';
+import { listPurchaseReturns, listPurchases } from '../../api/purchases.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -38,6 +40,33 @@ interface ReturnRow {
   kind: 'sale' | 'purchase';
 }
 
+async function loadReturns() {
+  const [saleReturns, purchaseReturns, salesRes, purchases] = await Promise.all([
+    listSaleReturns(),
+    listPurchaseReturns(),
+    listSales({ limit: 200 }),
+    listPurchases(),
+  ]);
+  const invoiceById = new Map(salesRes.items.map((s) => [s.id, s.invoiceNo]));
+  const poById = new Map(purchases.map((p) => [p.id, p.poNo]));
+
+  const saleRows: ReturnRow[] = [...saleReturns]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((r) => ({
+      id: r.id, title: r.returnNo, ref: invoiceById.get(r.saleId) ?? r.saleId,
+      units: r.items.reduce((s, i) => s + i.qty, 0), amount: r.amount,
+      reason: r.reason, by: r.by, at: r.at, status: r.status, kind: 'sale' as const,
+    }));
+  const purchaseRows: ReturnRow[] = [...purchaseReturns]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((r) => ({
+      id: r.id, title: r.returnNo, ref: poById.get(r.purchaseId) ?? r.purchaseId,
+      units: r.items.reduce((s, i) => s + i.qty, 0), amount: r.amount,
+      reason: r.reason, by: r.by, at: r.at, status: r.status, kind: 'purchase' as const,
+    }));
+  return { saleRows, purchaseRows };
+}
+
 export const ReturnListScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
@@ -46,23 +75,16 @@ export const ReturnListScreen: React.FC = () => {
   const [newOpen, setNewOpen] = useState(false);
   const isAdmin = user?.role === 'admin';
 
-  const rows = useMemo<ReturnRow[]>(() => {
-    const saleRows: ReturnRow[] = [...saleReturns]
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .map((r) => ({
-        id: r.id, title: r.returnNo, ref: r.invoiceNo,
-        units: r.items.reduce((s, i) => s + i.qty, 0), amount: r.amount,
-        reason: r.reason, by: r.by, at: r.at, status: r.status, kind: 'sale' as const,
-      }));
-    const purchaseRows: ReturnRow[] = [...purchaseReturns]
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .map((r) => ({
-        id: r.id, title: r.returnNo, ref: r.poNo,
-        units: r.items.reduce((s, i) => s + i.qty, 0), amount: r.amount,
-        reason: r.reason, by: r.by, at: r.at, status: r.status, kind: 'purchase' as const,
-      }));
-    return tab === 'sale' ? saleRows : purchaseRows;
-  }, [tab]);
+  const { data, loading } = useApi(loadReturns);
+  const rows = tab === 'sale' ? data?.saleRows ?? [] : data?.purchaseRows ?? [];
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -74,8 +96,8 @@ export const ReturnListScreen: React.FC = () => {
       <View style={styles.tabsWrap}>
         <SegmentedTabs
           tabs={[
-            { key: 'sale', label: 'Sale Returns', count: rows.filter((r) => r.kind === 'sale').length },
-            { key: 'purchase', label: 'Purchase Returns', count: rows.filter((r) => r.kind === 'purchase').length },
+            { key: 'sale', label: 'Sale Returns', count: data?.saleRows.length ?? 0 },
+            { key: 'purchase', label: 'Purchase Returns', count: data?.purchaseRows.length ?? 0 },
           ]}
           active={tab}
           onChange={(k) => setTab(k as 'sale' | 'purchase')}
@@ -155,6 +177,7 @@ export const ReturnListScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   tabsWrap: {
     paddingHorizontal: 16,
     paddingTop: 12,

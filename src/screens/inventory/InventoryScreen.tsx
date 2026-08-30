@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -9,48 +9,68 @@ import { Icon, IconName } from '../../components/Icon';
 import { SectionHeader } from '../../components/SectionHeader';
 import { DonutChart } from '../../components/charts/DonutChart';
 import { MainStackParamList } from '../../navigation/types';
-import {
-  batches, categories, expiringBatches, expiredBatches, lowStockMedicines,
-  medicines, unreadCount,
-} from '../../data/store';
 import { formatMoney, formatNumber } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { getInventoryOverview, getExpiredBatches, getExpiringSoonBatches, getLowStock } from '../../api/inventory.api';
+import { listMedicines } from '../../api/medicines.api';
+import { categoriesApi } from '../../api/catalog.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 const PALETTE = ['#15803D', '#0369A1', '#F59E0B', '#8B5CF6', '#DC2626', '#0D9488', '#64748B', '#DB2777', '#CA8A04'];
 
+async function loadInventoryStats() {
+  const [overview, { items: medicines }, categories, low, expiring, expired, notifs] = await Promise.all([
+    getInventoryOverview(),
+    listMedicines({ limit: 500 }),
+    categoriesApi.list(),
+    getLowStock(),
+    getExpiringSoonBatches(30),
+    getExpiredBatches(),
+    listNotifications(true),
+  ]);
+
+  const medById = new Map(medicines.map((m) => [m.id, m]));
+  const totalUnits = overview.reduce((s, r) => s + r.totalStock, 0);
+  const stockValue = overview.reduce((s, r) => s + r.stockValue, 0);
+
+  const byCategory = categories
+    .map((cat, i) => ({
+      label: cat.name,
+      value: Math.round(
+        overview.filter((r) => medById.get(r.medicineId)?.categoryId === cat.id).reduce((s, r) => s + r.stockValue, 0),
+      ),
+      color: PALETTE[i % PALETTE.length],
+    }))
+    .filter((s) => s.value > 0)
+    .sort((a, b) => b.value - a.value);
+
+  return {
+    skus: medicines.length,
+    totalUnits,
+    stockValue,
+    low: low.length,
+    expiring: expiring.length,
+    expired: expired.length,
+    byCategory,
+    unread: notifs.unreadCount,
+  };
+}
+
 export const InventoryScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
+  const { data: stats, loading } = useApi(loadInventoryStats);
 
-  const stats = useMemo(() => {
-    const totalUnits = batches.reduce((s, b) => s + b.quantity, 0);
-    const stockValue = batches.reduce((s, b) => {
-      const med = medicines.find((m) => m.id === b.medicineId);
-      return s + b.quantity * (med?.purchasePrice ?? b.purchasePrice);
-    }, 0);
-    const byCategory = categories
-      .map((cat, i) => ({
-        label: cat.name,
-        value: Math.round(
-          batches
-            .filter((b) => medicines.find((m) => m.id === b.medicineId)?.categoryId === cat.id)
-            .reduce((s, b) => s + b.quantity * (medicines.find((m) => m.id === b.medicineId)?.purchasePrice ?? 0), 0),
-        ),
-        color: PALETTE[i % PALETTE.length],
-      }))
-      .filter((s) => s.value > 0)
-      .sort((a, b) => b.value - a.value);
-    return {
-      skus: medicines.length,
-      totalUnits,
-      stockValue,
-      low: lowStockMedicines().length,
-      expiring: expiringBatches(30).length,
-      expired: expiredBatches().length,
-      byCategory,
-    };
-  }, []);
+  if (loading && !stats) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+  if (!stats) return null;
 
   const links: { key: string; label: string; icon: IconName; sub: string; badge?: number; badgeTone?: 'warning' | 'error'; onPress: () => void }[] = [
     { key: 'batches', label: 'Batches', icon: 'layers', sub: 'Track every stock batch', onPress: () => navigation.navigate('Batches') },
@@ -71,7 +91,7 @@ export const InventoryScreen: React.FC = () => {
       <AppHeader
         title="Inventory"
         subtitle="Stock health at a glance"
-        bellCount={unreadCount()}
+        bellCount={stats.unread}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -129,6 +149,7 @@ export const InventoryScreen: React.FC = () => {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   flex1: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 16,
     paddingBottom: 40,

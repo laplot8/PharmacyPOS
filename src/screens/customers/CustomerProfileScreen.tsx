@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -13,11 +13,22 @@ import { SectionHeader } from '../../components/SectionHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { CustomerFormModal } from './CustomerFormModal';
 import { MainStackParamList } from '../../navigation/types';
-import { customerById, prescriptions, sales } from '../../data/store';
 import { formatDate, formatMoney, timeAgo } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { getCustomer, getCustomerHistory } from '../../api/customers.api';
+import { listPrescriptions } from '../../api/prescriptions.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 type Tab = 'overview' | 'purchases' | 'prescriptions';
+
+async function loadCustomerProfile(id: string) {
+  const [customer, history, prescriptions] = await Promise.all([
+    getCustomer(id),
+    getCustomerHistory(id),
+    listPrescriptions({ customerId: id }),
+  ]);
+  return { customer, history, prescriptions };
+}
 
 export const CustomerProfileScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
@@ -26,26 +37,27 @@ export const CustomerProfileScreen: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview');
   const [editOpen, setEditOpen] = useState(false);
 
-  const customer = customerById(route.params.id);
-  const customerSales = useMemo(
-    () => sales.filter((s) => s.customerId === route.params.id).sort((a, b) => b.at.localeCompare(a.at)),
-    [route.params.id],
-  );
-  const customerRx = useMemo(
-    () => prescriptions.filter((p) => p.customerId === route.params.id).sort((a, b) => b.date.localeCompare(a.date)),
-    [route.params.id],
-  );
+  const { data, loading, error, reload } = useApi(() => loadCustomerProfile(route.params.id), [route.params.id]);
 
-  if (!customer) {
+  if (loading && !data) {
     return (
-      <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <AppHeader title="Customer" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Customer not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
 
-  const totalSpent = customerSales.reduce((s, x) => s + x.total, 0);
+  if (!data || error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Customer" onBack={() => navigation.goBack()} />
+        <EmptyState icon="alert-circle" title={error ?? 'Customer not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+      </View>
+    );
+  }
+
+  const { customer, history, prescriptions } = data;
+  const customerSales = history.sales;
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -81,7 +93,7 @@ export const CustomerProfileScreen: React.FC = () => {
           tabs={[
             { key: 'overview', label: 'Overview' },
             { key: 'purchases', label: 'Purchases', count: customerSales.length },
-            { key: 'prescriptions', label: 'Prescriptions', count: customerRx.length },
+            { key: 'prescriptions', label: 'Prescriptions', count: prescriptions.length },
           ]}
           active={tab}
           onChange={(k) => setTab(k as Tab)}
@@ -94,11 +106,11 @@ export const CustomerProfileScreen: React.FC = () => {
             <SectionHeader title="Summary" />
             <View style={styles.statsRow}>
               <View style={[styles.stat, { backgroundColor: c.surfaceAlt }]}>
-                <Text style={[styles.statValue, { color: c.text }]}>{customerSales.length}</Text>
+                <Text style={[styles.statValue, { color: c.text }]}>{history.totalOrders}</Text>
                 <Text style={[styles.statLabel, { color: c.textSecondary }]}>Purchases</Text>
               </View>
               <View style={[styles.stat, { backgroundColor: c.surfaceAlt }]}>
-                <Text style={[styles.statValue, { color: c.text }]}>{formatMoney(totalSpent, 0)}</Text>
+                <Text style={[styles.statValue, { color: c.text }]}>{formatMoney(history.totalSpent, 0)}</Text>
                 <Text style={[styles.statLabel, { color: c.textSecondary }]}>Total Spent</Text>
               </View>
               <View style={[styles.stat, { backgroundColor: c.warningLight }]}>
@@ -112,7 +124,6 @@ export const CustomerProfileScreen: React.FC = () => {
             <DataRow label="Phone" value={customer.phone} />
             <DataRow label="Email" value={customer.email ?? '—'} />
             <DataRow label="Address" value={customer.address ?? '—'} />
-            <DataRow label="Notes" value={customer.notes ?? '—'} />
           </Card>
         </ScrollView>
       ) : null}
@@ -141,7 +152,7 @@ export const CustomerProfileScreen: React.FC = () => {
 
       {tab === 'prescriptions' ? (
         <FlatList
-          data={customerRx}
+          data={prescriptions}
           keyExtractor={(p) => p.id}
           contentContainerStyle={styles.list}
           renderItem={({ item: p }) => (
@@ -149,14 +160,14 @@ export const CustomerProfileScreen: React.FC = () => {
               <Card style={styles.listRow}>
                 <View style={styles.listTexts}>
                   <View style={styles.rxTitleRow}>
-                    <Text style={[styles.listTitle, { color: c.text }]} numberOfLines={1}>{p.doctor}</Text>
+                    <Text style={[styles.listTitle, { color: c.text }]} numberOfLines={1}>{p.doctor || 'No doctor listed'}</Text>
                     <StatusPill
-                      status={p.status === 'verified' || p.status === 'attached' ? 'success' : p.status === 'pending' ? 'warning' : 'error'}
+                      status={p.status === 'verified' ? 'success' : p.status === 'pending' ? 'warning' : 'error'}
                       label={p.status}
                     />
                   </View>
                   <Text style={[styles.listSub, { color: c.textSecondary }]} numberOfLines={1}>
-                    {p.items.length} medicines · {formatDate(p.date)}
+                    {formatDate(p.date)}
                   </Text>
                 </View>
               </Card>
@@ -170,6 +181,7 @@ export const CustomerProfileScreen: React.FC = () => {
         visible={editOpen}
         customer={customer}
         onClose={() => setEditOpen(false)}
+        onSaved={() => reload()}
       />
     </View>
   );
@@ -177,6 +189,7 @@ export const CustomerProfileScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   editBtn: {
     paddingHorizontal: 14,
     height: 38,

@@ -13,6 +13,8 @@ import { Card } from '../../components/Card';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { AppModal } from '../../components/AppModal';
 import { ResetPasswordModal } from '../../components/ResetPasswordModal';
+import * as authApi from '../../api/auth.api';
+import { ApiError } from '../../api/client';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ForgotPassword'>;
 
@@ -29,9 +31,12 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [resetModalVisible, setResetModalVisible] = useState(false);
+  // The backend re-issues a one-time "reset ticket" when the OTP verifies — that ticket, not the
+  // code the user typed, is what actually gets submitted to reset-password. See backend/README.md.
+  const [resetTicket, setResetTicket] = useState<string>();
   const { remaining: cooldown, start: startCooldown } = useCooldown(RESEND_COOLDOWN_SECONDS);
 
-  const handleSend = () => {
+  const handleSend = async () => {
     if (loading) return;
     const value = email.trim();
     if (!value) {
@@ -44,14 +49,18 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
     }
     setError(undefined);
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      await authApi.forgotPassword(value);
       setStep('otp');
       startCooldown();
-    }, 900);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not send the verification code');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
     if (loading) return;
     if (code.length < OTP_LENGTH) {
       setError('Enter the full 6-digit code');
@@ -59,17 +68,27 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
     }
     setError(undefined);
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    try {
+      const ticket = await authApi.verifyResetOtp(email.trim(), code);
+      setResetTicket(ticket);
       setResetModalVisible(true);
-    }, 900);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Invalid or expired code');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleResend = () => {
+  const handleResend = async () => {
     if (cooldown > 0) return;
     setCode('');
     setError(undefined);
     startCooldown();
+    try {
+      await authApi.forgotPassword(email.trim());
+    } catch {
+      // Cooldown already started optimistically — a resend failure isn't worth blocking the UI for.
+    }
   };
 
   const handleChangeEmail = () => {
@@ -78,7 +97,9 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
     setError(undefined);
   };
 
-  const handleReset = () => {
+  const handleReset = async (newPassword: string) => {
+    if (!resetTicket) throw new Error('Verification expired — please request a new code');
+    await authApi.resetPassword(email.trim(), resetTicket, newPassword);
     setResetModalVisible(false);
     navigation.reset({ index: 0, routes: [{ name: 'SignIn' }] });
   };
@@ -96,12 +117,6 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
             : 'Enter your email and we will send you a verification code.'
         }
         onBack={() => navigation.goBack()}
-        // TEMPORARY: preview-only access to Change Password until Settings
-        // (module 23) exists — remove this button once it's reachable from
-        // there instead. See MEMORY.md.
-        rightIcon="eye"
-        onRightPress={() => navigation.navigate('ChangePassword')}
-        rightAccessibilityLabel="Preview Change Password screen"
       />
 
       <Card style={styles.cardForm}>
@@ -208,7 +223,7 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
       </Text>
 
       <AppModal visible={resetModalVisible} onClose={() => setResetModalVisible(false)}>
-        <ResetPasswordModal visible={resetModalVisible} onReset={handleReset} />
+        <ResetPasswordModal visible={resetModalVisible} onSubmit={handleReset} />
       </AppModal>
     </KeyboardAwareScreen>
   );

@@ -5,6 +5,7 @@ import { MainNavigator } from './MainNavigator';
 import { DrawerProvider, useDrawer } from './DrawerContext';
 import { navigationRef } from './navigationRef';
 import { useAuth } from '../auth/AuthContext';
+import { AppLockGate } from '../auth/AppLockGate';
 
 const Shell: React.FC = () => {
   const { user } = useAuth();
@@ -17,13 +18,20 @@ const Shell: React.FC = () => {
         setRoute(navigationRef.getCurrentRoute()?.name ?? 'Dashboard');
       }}
     >
-      {user ? <MainNavigator /> : <AuthNavigator />}
+      {user ? (
+        <AppLockGate>
+          <MainNavigator />
+        </AppLockGate>
+      ) : (
+        <AuthNavigator />
+      )}
     </NavigationContainer>
   );
 };
 
-/** Switches between the Auth stack and the Main (drawer) app based on the
- * mock auth state. Week 2 replaces AuthProvider internals with the real API. */
+/** Switches between the Auth stack and the Main (drawer) app based on real auth state
+ * (see auth/AuthContext.tsx). The authenticated tree is additionally gated by AppLockGate
+ * (biometric/passcode re-lock after backgrounding — see auth/appLock.ts). */
 export const RootNavigator: React.FC = () => {
   return (
     <DrawerProvider>

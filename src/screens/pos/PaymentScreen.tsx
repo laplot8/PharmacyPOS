@@ -9,13 +9,13 @@ import { Button } from '../../components/Button';
 import { Icon, IconName } from '../../components/Icon';
 import { Chip } from '../../components/Chip';
 import { Input } from '../../components/Input';
-import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { recordSale } from '../../data/store';
 import { PaymentLine, PaymentMethod } from '../../types';
 import { computeTotals } from './cart';
 import { formatMoney } from '../../utils/format';
+import { createSale, CreateSaleItemInput } from '../../api/sales.api';
+import { ApiError } from '../../api/client';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -38,7 +38,6 @@ export const PaymentScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'Payment'>>();
-  const { user } = useAuth();
   const toast = useToast();
   const draft = route.params.draft;
 
@@ -84,7 +83,24 @@ export const PaymentScreen: React.FC = () => {
     return null;
   };
 
-  const completeSale = () => {
+  /**
+   * The cart carries one flat overall discount (Week-1 UX), but the backend's Sale schema applies
+   * discount per line item. Prorates the flat amount across lines by revenue share, with the last
+   * line absorbing the rounding remainder so the per-line sum always equals `draft.discount` exactly.
+   */
+  const buildItems = (): CreateSaleItemInput[] => {
+    const totalRevenue = draft.lines.reduce((s, l) => s + l.unitPrice * l.qty, 0);
+    let allocated = 0;
+    return draft.lines.map((line, i) => {
+      const isLast = i === draft.lines.length - 1;
+      const share = totalRevenue > 0 ? (line.unitPrice * line.qty) / totalRevenue : 0;
+      const lineDiscount = isLast ? Math.round((draft.discount - allocated) * 100) / 100 : Math.round(draft.discount * share * 100) / 100;
+      allocated += lineDiscount;
+      return { medicineId: line.medicineId, batchId: line.batchId, quantity: line.qty, discount: lineDiscount };
+    });
+  };
+
+  const completeSale = async () => {
     const error = validate();
     if (error) {
       toast.show(error, 'error');
@@ -92,13 +108,19 @@ export const PaymentScreen: React.FC = () => {
     }
     if (processing) return;
     setProcessing(true);
-    setTimeout(() => {
-      const sale = recordSale(draft, buildPayments(), {
-        id: user?.id ?? 'USR-DEMO',
-        name: user?.name ?? 'Demo User',
+    try {
+      const sale = await createSale({
+        customerId: draft.customerId,
+        prescriptionId: draft.prescriptionId,
+        items: buildItems(),
+        payments: buildPayments().map((p) => ({ method: p.method, amount: p.amount, reference: p.reference })),
       });
       navigation.replace('SaleConfirmation', { saleId: sale.id });
-    }, 800);
+    } catch (e) {
+      toast.show(e instanceof ApiError ? e.message : 'Could not complete the sale', 'error');
+    } finally {
+      setProcessing(false);
+    }
   };
 
   return (

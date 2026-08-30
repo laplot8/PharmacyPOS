@@ -1,0 +1,42 @@
+import { Router } from 'express';
+import authRoutes from './auth.routes';
+import userRoutes, { meRouter as userMeRoutes } from './user.routes';
+import settingsRoutes from './settings.routes';
+import medicineRoutes from './medicine.routes';
+import { categoryRoutes, brandRoutes, manufacturerRoutes } from './catalog.routes';
+import batchRoutes from './batch.routes';
+import inventoryRoutes from './inventory.routes';
+import saleRoutes from './sale.routes';
+import purchaseRoutes from './purchase.routes';
+import supplierRoutes from './supplier.routes';
+import customerRoutes from './customer.routes';
+import prescriptionRoutes from './prescription.routes';
+import notificationRoutes from './notification.routes';
+import auditRoutes from './audit.routes';
+import reportRoutes from './report.routes';
+import uploadRoutes from './upload.routes';
+
+const router = Router();
+
+router.get('/health', (_req, res) => res.json({ success: true, message: 'ok', time: new Date().toISOString() }));
+router.use('/auth', authRoutes);
+router.use('/users', userMeRoutes);
+router.use('/users', userRoutes);
+router.use('/settings', settingsRoutes);
+router.use('/medicines', medicineRoutes);
+router.use('/categories', categoryRoutes);
+router.use('/brands', brandRoutes);
+router.use('/manufacturers', manufacturerRoutes);
+router.use('/batches', batchRoutes);
+router.use('/inventory', inventoryRoutes);
+router.use('/sales', saleRoutes);
+router.use('/purchases', purchaseRoutes);
+router.use('/suppliers', supplierRoutes);
+router.use('/customers', customerRoutes);
+router.use('/prescriptions', prescriptionRoutes);
+router.use('/notifications', notificationRoutes);
+router.use('/audit-logs', auditRoutes);
+router.use('/reports', reportRoutes);
+router.use('/uploads', uploadRoutes);
+
+export default router;

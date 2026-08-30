@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { StyleSheet, TextInputInstance, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TextInputInstance, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -10,8 +10,10 @@ import { Button } from '../../components/Button';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { supplierById, upsertSupplier } from '../../data/store';
+import { Supplier } from '../../types';
 import { isValidEmail, isValidPhone } from '../../utils/validators';
+import { useApiOnce } from '../../api/hooks';
+import { getSupplier, createSupplier, updateSupplier } from '../../api/suppliers.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -19,8 +21,33 @@ export const SupplierFormScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'SupplierForm'>>();
+  const id = route.params?.id;
+  const { data: editing, loading, error } = useApiOnce(() => (id ? getSupplier(id) : Promise.resolve(undefined)), [id]);
+
+  if (loading) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Supplier" onBack={() => navigation.goBack()} />
+        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  return <SupplierFormInner editing={editing ?? undefined} />;
+};
+
+const SupplierFormInner: React.FC<{ editing?: Supplier }> = ({ editing }) => {
+  const { themeColors: c } = useAppTheme();
+  const navigation = useNavigation<Nav>();
   const toast = useToast();
-  const editing = route.params?.id ? supplierById(route.params.id) : undefined;
 
   const phoneRef = useRef<TextInputInstance>(null);
   const emailRef = useRef<TextInputInstance>(null);
@@ -34,7 +61,7 @@ export const SupplierFormScreen: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
 
-  const save = () => {
+  const save = async () => {
     const next: typeof errors = {};
     if (!name.trim()) next.name = 'Supplier name is required';
     if (!contactPerson.trim()) next.contactPerson = 'Contact person is required';
@@ -45,19 +72,23 @@ export const SupplierFormScreen: React.FC = () => {
     if (Object.keys(next).length > 0) return;
 
     setSaving(true);
-    setTimeout(() => {
-      upsertSupplier({
-        id: editing?.id,
+    try {
+      const input = {
         name: name.trim(),
         contactPerson: contactPerson.trim(),
         phone: phone.trim(),
         email: email.trim() || undefined,
         address: address.trim() || undefined,
-      });
+      };
+      if (editing) await updateSupplier(editing.id, input);
+      else await createSupplier(input);
       toast.show(editing ? 'Supplier updated' : 'Supplier added');
-      setSaving(false);
       navigation.goBack();
-    }, 700);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save supplier', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -140,6 +171,8 @@ export const SupplierFormScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24, paddingTop: 24 },
   card: {
     padding: 16,
     marginBottom: 14,

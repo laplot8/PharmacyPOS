@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -12,7 +12,9 @@ import { SearchInput } from '../../components/SearchInput';
 import { EmptyState } from '../../components/EmptyState';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import { sales, unreadCount } from '../../data/store';
+import { listSales } from '../../api/sales.api';
+import { listNotifications } from '../../api/notifications.api';
+import { useApi } from '../../api/hooks';
 import { formatMoney, timeAgo } from '../../utils/format';
 import { SaleStatus } from '../../types';
 
@@ -33,35 +35,55 @@ export const SalesListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [range, setRange] = useState<'all' | 'today' | '7d'>('7d');
 
+  const { data, loading } = useApi(async () => {
+    const now = new Date();
+    let from: string | undefined;
+    if (range === 'today') {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      from = d.toISOString();
+    } else if (range === '7d') {
+      from = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+    }
+    const cashierId = user?.role === 'cashier' ? user.id : undefined;
+    const [salesRes, notifs] = await Promise.all([
+      listSales({ from, cashierId, limit: 100 }),
+      listNotifications(true),
+    ]);
+    return { sales: salesRes.items, unread: notifs.unreadCount };
+  }, [range, user?.role, user?.id]);
+
   const rows = useMemo(() => {
+    if (!data) return [];
     const q = query.trim().toLowerCase();
-    const now = Date.now();
-    return sales
+    return data.sales
       .filter((s) => {
-        const matchesQuery =
+        return (
           !q ||
           s.invoiceNo.toLowerCase().includes(q) ||
           (s.customerName ?? 'walk-in').toLowerCase().includes(q) ||
-          s.cashierName.toLowerCase().includes(q);
-        const ageDays = (now - new Date(s.at).getTime()) / 86400000;
-        const matchesRange =
-          range === 'all' ||
-          (range === 'today' && ageDays < 1) ||
-          (range === '7d' && ageDays <= 7);
-        const matchesRole = user?.role === 'admin' || s.cashierId === user?.id || user?.role !== 'cashier';
-        return matchesQuery && matchesRange && matchesRole;
+          s.cashierName.toLowerCase().includes(q)
+        );
       })
       .sort((a, b) => b.at.localeCompare(a.at));
-  }, [query, range, user?.id, user?.role]);
+  }, [data, query]);
 
   const total = rows.reduce((s, x) => s + x.total, 0);
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader
         title="Sales History"
         subtitle={`${rows.length} invoices · ${formatMoney(total, 0)}`}
-        bellCount={unreadCount()}
+        bellCount={data?.unread ?? 0}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <View style={styles.controls}>
@@ -109,6 +131,7 @@ export const SalesListScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,

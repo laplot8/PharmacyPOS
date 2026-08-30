@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,50 +11,78 @@ import { SectionHeader } from '../../components/SectionHeader';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { pharmacyInfo } from '../../data/store';
+import { useApiOnce } from '../../api/hooks';
+import { getPharmacySettings, updatePharmacySettings } from '../../api/settings.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 export const PharmacyProfileScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
+  const { data: settings, loading, error } = useApiOnce(getPharmacySettings);
+
+  if (loading || !settings) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Pharmacy Profile" onBack={() => navigation.goBack()} />
+        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  return <PharmacyProfileForm initial={settings} />;
+};
+
+const PharmacyProfileForm: React.FC<{ initial: Awaited<ReturnType<typeof getPharmacySettings>> }> = ({ initial }) => {
+  const { themeColors: c } = useAppTheme();
+  const navigation = useNavigation<Nav>();
   const toast = useToast();
 
-  const [name, setName] = useState(pharmacyInfo.name);
-  const [phone, setPhone] = useState(pharmacyInfo.phone);
-  const [email, setEmail] = useState(pharmacyInfo.email);
-  const [address, setAddress] = useState(pharmacyInfo.address);
-  const [license, setLicense] = useState(pharmacyInfo.license);
-  const [footer, setFooter] = useState(pharmacyInfo.footer);
+  const [name, setName] = useState(initial.pharmacyName);
+  const [phone, setPhone] = useState(initial.phone ?? '');
+  const [email, setEmail] = useState(initial.email ?? '');
+  const [address, setAddress] = useState(initial.address ?? '');
+  const [footer, setFooter] = useState(initial.receiptFooterNote ?? '');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const [saving, setSaving] = useState(false);
   const phoneRef = useRef<TextInputInstance>(null);
 
-  const dirty = useMemo(
-    () =>
-      name !== pharmacyInfo.name ||
-      phone !== pharmacyInfo.phone ||
-      email !== pharmacyInfo.email ||
-      address !== pharmacyInfo.address ||
-      license !== pharmacyInfo.license ||
-      footer !== pharmacyInfo.footer,
-    [name, phone, email, address, license, footer],
-  );
+  const dirty =
+    name !== initial.pharmacyName ||
+    phone !== (initial.phone ?? '') ||
+    email !== (initial.email ?? '') ||
+    address !== (initial.address ?? '') ||
+    footer !== (initial.receiptFooterNote ?? '');
 
-  const save = () => {
+  const save = async () => {
     const next: typeof errors = {};
     if (!name.trim()) next.name = 'Pharmacy name is required';
-    if (!phone.trim()) next.phone = 'Phone is required';
-    if (!address.trim()) next.address = 'Address is required';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
-    pharmacyInfo.name = name.trim();
-    pharmacyInfo.phone = phone.trim();
-    pharmacyInfo.email = email.trim();
-    pharmacyInfo.address = address.trim();
-    pharmacyInfo.license = license.trim();
-    pharmacyInfo.footer = footer.trim();
-    toast.show('Pharmacy profile saved');
-    navigation.goBack();
+    setSaving(true);
+    try {
+      await updatePharmacySettings({
+        pharmacyName: name.trim(),
+        phone: phone.trim() || undefined,
+        email: email.trim() || undefined,
+        address: address.trim() || undefined,
+        receiptFooterNote: footer.trim() || undefined,
+      });
+      toast.show('Pharmacy profile saved');
+      navigation.goBack();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save profile', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -77,39 +105,20 @@ export const PharmacyProfileScreen: React.FC = () => {
           <Input
             ref={phoneRef}
             label="Phone"
-            required
             value={phone}
             onChangeText={setPhone}
             leftIcon="phone"
             keyboardType="phone-pad"
-            error={errors.phone}
           />
           <Input label="Email" value={email} onChangeText={setEmail} leftIcon="mail" keyboardType="email-address" autoCapitalize="none" />
           <Input
             label="Address"
-            required
             value={address}
             onChangeText={setAddress}
             leftIcon="location"
             multiline
             style={styles.multiline}
-            error={errors.address}
           />
-        </Card>
-
-        <Card style={styles.card}>
-          <SectionHeader title="Compliance" />
-          <Input
-            label="DRAP / Drug License No."
-            value={license}
-            onChangeText={setLicense}
-            leftIcon="shield"
-          />
-          <View style={[styles.note, { backgroundColor: c.surfaceAlt }]}>
-            <Text style={[styles.noteText, { color: c.textSecondary }]}>
-              The license number prints on every invoice as required by pharmacy regulations.
-            </Text>
-          </View>
         </Card>
 
         <Card style={styles.card}>
@@ -124,7 +133,7 @@ export const PharmacyProfileScreen: React.FC = () => {
           />
         </Card>
 
-        <Button title={dirty ? 'Save Changes' : 'Saved'} onPress={save} disabled={!dirty} />
+        <Button title={dirty ? 'Save Changes' : 'Saved'} onPress={save} disabled={!dirty} loading={saving} />
       </KeyboardAwareScreen>
     </View>
   );
@@ -132,6 +141,8 @@ export const PharmacyProfileScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24, paddingTop: 24 },
   card: {
     padding: 16,
     marginBottom: 14,
@@ -140,14 +151,6 @@ const styles = StyleSheet.create({
     height: 84,
     paddingTop: 14,
     textAlignVertical: 'top',
-  },
-  note: {
-    borderRadius: 10,
-    padding: 11,
-  },
-  noteText: {
-    fontSize: 12,
-    lineHeight: 17,
   },
   footerInput: {
     borderWidth: 1.5,

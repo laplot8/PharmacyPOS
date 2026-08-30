@@ -28,6 +28,7 @@ export const MyProfileScreen: React.FC = () => {
   const [name, setName] = useState(user?.name ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const [saving, setSaving] = useState(false);
 
   const dirty = useMemo(
     () => (user ? name !== user.name || phone !== user.phone : false),
@@ -36,14 +37,21 @@ export const MyProfileScreen: React.FC = () => {
 
   if (!user) return null;
 
-  const save = () => {
+  const save = async () => {
     const next: typeof errors = {};
     if (!name.trim()) next.name = 'Name is required';
     if (!phone.trim()) next.phone = 'Phone is required';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
-    updateProfile({ name: name.trim(), phone: phone.trim() });
-    toast.show('Profile updated');
+    setSaving(true);
+    try {
+      await updateProfile({ name: name.trim(), phone: phone.trim() });
+      toast.show('Profile updated');
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not update profile', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -114,6 +122,7 @@ export const MyProfileScreen: React.FC = () => {
         <Button
           title={dirty ? 'Save Changes' : 'Saved'}
           disabled={!dirty}
+          loading={saving}
           onPress={save}
         />
       </KeyboardAwareScreen>

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  FlatList, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,20 +13,39 @@ import { StatusPill } from '../../components/StatusPill';
 import { AppModal } from '../../components/AppModal';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { categories, medicines, stockOf } from '../../data/store';
 import { CartLine, Customer, Medicine, Prescription } from '../../types';
 import { BatchSelectModal } from './BatchSelectModal';
 import { CustomerPickerModal } from './CustomerPickerModal';
 import { PrescriptionAttachModal } from './PrescriptionAttachModal';
 import { cartUnitCount, computeTotals, lineTotal } from './cart';
 import { formatMoney } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { listMedicines, getMedicineByBarcode } from '../../api/medicines.api';
+import { ApiError } from '../../api/client';
+import { categoriesApi } from '../../api/catalog.api';
+import { getInventoryOverview } from '../../api/inventory.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
+
+async function loadPosCatalog() {
+  const [{ items: medicines }, categories, overview] = await Promise.all([
+    listMedicines({ isActive: true, limit: 500 }),
+    categoriesApi.list(),
+    getInventoryOverview(),
+  ]);
+  const stockMap = new Map(overview.map((r) => [r.medicineId, r.totalStock]));
+  return { medicines, categories, stockMap };
+}
 
 export const PosHomeScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const toast = useToast();
+
+  const { data, loading } = useApi(loadPosCatalog);
+  const medicines = data?.medicines ?? [];
+  const categories = data?.categories ?? [];
+  const stockOf = (id: string) => data?.stockMap.get(id) ?? 0;
 
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState<string>('all');
@@ -47,18 +66,18 @@ export const PosHomeScreen: React.FC = () => {
     [cart, discount],
   );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return medicines.filter((m) => {
-      const matchesCat = categoryId === 'all' || m.categoryId === categoryId;
-      const matchesQuery =
-        !q ||
-        m.name.toLowerCase().includes(q) ||
-        m.generic.toLowerCase().includes(q) ||
-        (m.barcode ?? '').includes(q);
-      return matchesCat && matchesQuery;
-    });
-  }, [query, categoryId]);
+  // Plain compute (not useMemo) — matches this codebase's convention for state-derived lists
+  // that must reflect fresh data without fighting the exhaustive-deps lint rule (see MEMORY.md).
+  const q = query.trim().toLowerCase();
+  const filtered = medicines.filter((m) => {
+    const matchesCat = categoryId === 'all' || m.categoryId === categoryId;
+    const matchesQuery =
+      !q ||
+      m.name.toLowerCase().includes(q) ||
+      m.generic.toLowerCase().includes(q) ||
+      (m.barcode ?? '').includes(q);
+    return matchesCat && matchesQuery;
+  });
 
   const addToCart = (medicine: Medicine, batchId: string, batchNo: string, qty: number, maxQty: number) => {
     setCart((prev) => {
@@ -97,6 +116,26 @@ export const PosHomeScreen: React.FC = () => {
     }
     setBatchMedicine(medicine);
     setBatchOpen(true);
+  };
+
+  const handleBarcodeScanned = async (code: string) => {
+    // First check the already-loaded catalog (instant, no round trip) before hitting the API —
+    // covers the common case where the scanned product is already visible in this session's list.
+    const cached = medicines.find((m) => m.barcode === code);
+    if (cached) {
+      handleProductPress(cached);
+      return;
+    }
+    try {
+      const medicine = await getMedicineByBarcode(code);
+      handleProductPress(medicine);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        toast.show(`No product found for barcode ${code}`, 'error');
+      } else {
+        toast.show(e instanceof Error ? e.message : 'Could not look up barcode', 'error');
+      }
+    }
   };
 
   const changeQty = (line: CartLine, delta: number) => {
@@ -156,6 +195,14 @@ export const PosHomeScreen: React.FC = () => {
     );
   };
 
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader title="Point of Sale" subtitle="Tap a product to add it to the cart" />
@@ -174,7 +221,7 @@ export const PosHomeScreen: React.FC = () => {
         </View>
         <Pressable
           style={[styles.scanBtn, { backgroundColor: c.primary }]}
-          onPress={() => navigation.navigate('BarcodeScanner', {})}
+          onPress={() => navigation.navigate('BarcodeScanner', { onScanned: handleBarcodeScanned })}
           accessibilityRole="button"
           accessibilityLabel="Open barcode scanner"
         >
@@ -362,6 +409,7 @@ export const PosHomeScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   searchRow: {
     flexDirection: 'row',
     gap: 10,

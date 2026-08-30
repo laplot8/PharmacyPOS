@@ -7,17 +7,18 @@ import { Button } from './Button';
 
 interface ResetPasswordModalProps {
   visible: boolean;
-  onReset: () => void;
+  /** Performs the real password-reset API call — throw to show the error inline instead of closing. */
+  onSubmit: (password: string) => Promise<void>;
 }
 
 /** New-password form as a floating modal, shown after ForgotPasswordScreen's
  * in-place OTP step verifies. See MEMORY.md "AUTH FLOW". */
-export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ visible, onReset }) => {
+export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ visible, onSubmit }) => {
   const { themeColors: c } = useAppTheme();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
-  const [errors, setErrors] = useState<{ password?: string; confirm?: string }>({});
+  const [errors, setErrors] = useState<{ password?: string; confirm?: string; form?: string }>({});
   const confirmRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
@@ -31,20 +32,23 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ visible,
 
   const validate = () => {
     const next: typeof errors = {};
-    if (!password || password.length < 6) next.password = 'Use at least 6 characters';
+    if (!password || password.length < 8) next.password = 'Use at least 8 characters';
     if (confirm !== password) next.confirm = 'Passwords do not match';
     setErrors(next);
     return Object.keys(next).length === 0;
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
     if (loading) return;
     if (!validate()) return;
     setLoading(true);
-    setTimeout(() => {
+    try {
+      await onSubmit(password);
+    } catch (e) {
+      setErrors({ form: e instanceof Error ? e.message : 'Could not reset password' });
+    } finally {
       setLoading(false);
-      onReset();
-    }, 900);
+    }
   };
 
   return (
@@ -76,7 +80,7 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ visible,
         />
         {!errors.password ? (
           <Text style={[styles.hint, { color: c.textDisabled }]}>
-            Must be at least 6 characters
+            Must be at least 8 characters
           </Text>
         ) : null}
         <Input
@@ -96,6 +100,12 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ visible,
           error={errors.confirm}
         />
       </View>
+
+      {errors.form ? (
+        <Text style={[styles.formError, { color: c.error }]} accessibilityRole="alert">
+          {errors.form}
+        </Text>
+      ) : null}
 
       <View style={styles.buttonWrap}>
         <Button title="Reset Password" onPress={handleReset} loading={loading} />
@@ -140,5 +150,11 @@ const styles = StyleSheet.create({
   buttonWrap: {
     width: '100%',
     marginTop: 8,
+  },
+  formError: {
+    marginTop: 12,
+    fontSize: 12.5,
+    fontWeight: '500',
+    textAlign: 'center',
   },
 });

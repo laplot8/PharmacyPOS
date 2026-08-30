@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -18,13 +18,24 @@ import { EmptyState } from '../../components/EmptyState';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import {
-  addSupplierPayment, purchaseReturns, purchases, supplierById, supplierPayments,
-} from '../../data/store';
 import { formatDate, formatDateTime, formatMoney, timeAgo } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { getSupplier, listSupplierPayments, recordSupplierPayment } from '../../api/suppliers.api';
+import { listPurchases, listPurchaseReturns } from '../../api/purchases.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 type Tab = 'overview' | 'purchases' | 'payments' | 'returns';
+
+async function loadSupplierProfile(id: string) {
+  const [supplier, purchases, payments, allReturns] = await Promise.all([
+    getSupplier(id),
+    listPurchases({ supplierId: id }),
+    listSupplierPayments(id),
+    listPurchaseReturns(),
+  ]);
+  const returns = allReturns.filter((r) => r.supplierId === id);
+  return { supplier, purchases, payments, returns };
+}
 
 export const SupplierProfileScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
@@ -39,35 +50,33 @@ export const SupplierProfileScreen: React.FC = () => {
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
 
-  const supplier = supplierById(route.params.id);
+  const { data, loading, error: loadError, reload } = useApi(() => loadSupplierProfile(route.params.id), [route.params.id]);
 
-  // Plain computes — recording a payment / receiving a PO mutates the arrays,
-  // and the tabs must reflect it as soon as the modal closes or user pops back.
-  const supplierPurchases = purchases
-    .filter((p) => p.supplierId === route.params.id)
-    .sort((a, b) => b.at.localeCompare(a.at));
-  const payments = supplierPayments
-    .filter((p) => p.supplierId === route.params.id)
-    .sort((a, b) => b.at.localeCompare(a.at));
-  const returns = purchaseReturns
-    .filter((r) => r.supplierId === route.params.id)
-    .sort((a, b) => b.at.localeCompare(a.at));
-
-  if (!supplier) {
+  if (loading && !data) {
     return (
-      <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <AppHeader title="Supplier" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Supplier not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
 
+  if (!data || loadError) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Supplier" onBack={() => navigation.goBack()} />
+        <EmptyState icon="alert-circle" title={loadError ?? 'Supplier not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+      </View>
+    );
+  }
+
+  const { supplier, purchases: supplierPurchases, payments, returns } = data;
   const totalPurchased = supplierPurchases
     .filter((p) => p.status === 'received')
     .reduce((s, p) => s + p.total, 0);
 
-  const submitPayment = () => {
+  const submitPayment = async () => {
     const amt = Number(amount);
     if (!amt || amt <= 0) {
       setError('Enter a valid amount');
@@ -77,20 +86,26 @@ export const SupplierProfileScreen: React.FC = () => {
       setError('Amount exceeds the outstanding balance');
       return;
     }
-    addSupplierPayment({
-      supplierId: supplier.id,
-      amount: amt,
-      method,
-      reference: reference.trim() || undefined,
-      note: note.trim() || undefined,
-      by: user?.name ?? 'You',
-    });
-    toast.show('Payment recorded');
-    setPayOpen(false);
-    setAmount('');
-    setReference('');
-    setNote('');
-    setError(undefined);
+    setSaving(true);
+    try {
+      await recordSupplierPayment(supplier.id, {
+        amount: amt,
+        method,
+        reference: reference.trim() || undefined,
+        notes: note.trim() || undefined,
+      });
+      toast.show('Payment recorded');
+      setPayOpen(false);
+      setAmount('');
+      setReference('');
+      setNote('');
+      setError(undefined);
+      reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not record payment');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -271,8 +286,8 @@ export const SupplierProfileScreen: React.FC = () => {
         />
         <Input label="Note" value={note} onChangeText={setNote} placeholder="Optional note" />
         <View style={styles.modalActions}>
-          <Button title="Save Payment" onPress={submitPayment} />
-          <Button title="Cancel" variant="ghost" onPress={() => setPayOpen(false)} />
+          <Button title="Save Payment" onPress={submitPayment} loading={saving} />
+          <Button title="Cancel" variant="ghost" onPress={() => setPayOpen(false)} disabled={saving} />
         </View>
       </AppModal>
     </View>
@@ -281,6 +296,7 @@ export const SupplierProfileScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   editBtn: {
     width: 38,
     height: 38,

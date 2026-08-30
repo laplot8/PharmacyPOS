@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInputInstance, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TextInputInstance, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -14,23 +14,68 @@ import { SelectModal } from '../../components/SelectModal';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import {
-  brandById, brands, categories, categoryById, manufacturerById, manufacturers,
-  medicineById, upsertMedicine,
-} from '../../data/store';
 import { generateBarcode } from '../../utils/format';
-import { MedicineForm as MedicineFormType } from '../../types';
+import { Category, Brand, Manufacturer, Medicine, MedicineForm as MedicineFormType } from '../../types';
+import { useApiOnce } from '../../api/hooks';
+import { getMedicine, createMedicine, updateMedicine } from '../../api/medicines.api';
+import { categoriesApi, brandsApi, manufacturersApi } from '../../api/catalog.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 const FORMS: MedicineFormType[] = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Cream', 'Drops', 'Ointment', 'Inhaler'];
 
+async function loadFormData(id: string | undefined) {
+  const [medicine, categories, brands, manufacturers] = await Promise.all([
+    id ? getMedicine(id) : Promise.resolve(undefined),
+    categoriesApi.list(),
+    brandsApi.list(),
+    manufacturersApi.list(),
+  ]);
+  return { medicine, categories, brands, manufacturers };
+}
+
 export const MedicineFormScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'MedicineForm'>>();
+  const { data, loading, error } = useApiOnce(() => loadFormData(route.params?.id), [route.params?.id]);
+
+  if (loading || !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Medicine" onBack={() => navigation.goBack()} />
+        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <MedicineFormInner
+      editing={data.medicine}
+      categories={data.categories}
+      brands={data.brands}
+      manufacturers={data.manufacturers}
+    />
+  );
+};
+
+const MedicineFormInner: React.FC<{
+  editing?: Medicine;
+  categories: Category[];
+  brands: Brand[];
+  manufacturers: Manufacturer[];
+}> = ({ editing, categories, brands, manufacturers }) => {
+  const { themeColors: c } = useAppTheme();
+  const navigation = useNavigation<Nav>();
   const toast = useToast();
-  const editing = route.params?.id ? medicineById(route.params.id) : undefined;
 
   const genericRef = useRef<TextInputInstance>(null);
   const strengthRef = useRef<TextInputInstance>(null);
@@ -43,28 +88,27 @@ export const MedicineFormScreen: React.FC = () => {
   const [generic, setGeneric] = useState(editing?.generic ?? '');
   const [strength, setStrength] = useState(editing?.strength ?? '');
   const [form, setForm] = useState<MedicineFormType>(editing?.form ?? 'Tablet');
-  const [categoryId, setCategoryId] = useState(editing?.categoryId ?? categories[0].id);
-  const [brandId, setBrandId] = useState(editing?.brandId ?? brands[0].id);
-  const [manufacturerId, setManufacturerId] = useState(editing?.manufacturerId ?? manufacturers[0].id);
+  const [categoryId, setCategoryId] = useState(editing?.categoryId ?? categories[0]?.id ?? '');
+  const [brandId, setBrandId] = useState(editing?.brandId ?? brands[0]?.id ?? '');
+  const [manufacturerId, setManufacturerId] = useState(editing?.manufacturerId ?? manufacturers[0]?.id ?? '');
   const [barcode, setBarcode] = useState(editing?.barcode ?? '');
   const [purchasePrice, setPurchasePrice] = useState(editing ? String(editing.purchasePrice) : '');
   const [salePrice, setSalePrice] = useState(editing ? String(editing.salePrice) : '');
   const [taxRate, setTaxRate] = useState(editing ? String(editing.taxRate) : '0');
   const [minStockLevel, setMinStockLevel] = useState(editing ? String(editing.minStockLevel) : '10');
   const [requiresRx, setRequiresRx] = useState(editing?.requiresRx ?? false);
-  const [description, setDescription] = useState(editing?.description ?? '');
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
   const [picker, setPicker] = useState<'category' | 'brand' | 'manufacturer' | null>(null);
 
   const categoryOptions = useMemo(
     () => categories.map((cat) => ({ id: cat.id, label: cat.name, sub: cat.description })),
-    [],
+    [categories],
   );
-  const brandOptions = useMemo(() => brands.map((b) => ({ id: b.id, label: b.name, sub: b.description })), []);
+  const brandOptions = useMemo(() => brands.map((b) => ({ id: b.id, label: b.name, sub: b.description })), [brands]);
   const manufacturerOptions = useMemo(
     () => manufacturers.map((m) => ({ id: m.id, label: m.name, sub: m.country })),
-    [],
+    [manufacturers],
   );
 
   const validate = () => {
@@ -81,32 +125,36 @@ export const MedicineFormScreen: React.FC = () => {
     return Object.keys(next).length === 0;
   };
 
-  const save = () => {
+  const save = async () => {
     if (saving) return;
     if (!validate()) return;
     setSaving(true);
-    setTimeout(() => {
-      upsertMedicine({
-        id: editing?.id,
+    try {
+      const input = {
         name: name.trim(),
-        generic: generic.trim(),
-        strength: strength.trim(),
+        genericName: generic.trim(),
+        strength: strength.trim() || undefined,
         form,
-        categoryId,
-        brandId,
-        manufacturerId,
+        categoryId: categoryId || undefined,
+        brandId: brandId || undefined,
+        manufacturerId: manufacturerId || undefined,
         barcode: barcode.trim() || generateBarcode(name),
+        unit: 'pcs',
         purchasePrice: Number(purchasePrice) || 0,
         salePrice: Number(salePrice),
-        taxRate: Number(taxRate) || 0,
-        minStockLevel: Number(minStockLevel) || 0,
-        requiresRx,
-        description: description.trim() || undefined,
-      });
+        taxPercent: Number(taxRate) || 0,
+        isPrescriptionRequired: requiresRx,
+        lowStockThreshold: Number(minStockLevel) || 0,
+      };
+      if (editing) await updateMedicine(editing.id, input);
+      else await createMedicine(input);
       toast.show(editing ? 'Medicine updated' : 'Medicine added to catalog');
-      setSaving(false);
       navigation.goBack();
-    }, 700);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save medicine', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -162,19 +210,19 @@ export const MedicineFormScreen: React.FC = () => {
           <SelectField
             label="Category"
             required
-            value={categoryById(categoryId)?.name}
+            value={categories.find((cat) => cat.id === categoryId)?.name}
             onPress={() => setPicker('category')}
             leftIcon="tag"
           />
           <SelectField
             label="Brand"
-            value={brandById(brandId)?.name}
+            value={brands.find((b) => b.id === brandId)?.name}
             onPress={() => setPicker('brand')}
             leftIcon="verified"
           />
           <SelectField
             label="Manufacturer"
-            value={manufacturerById(manufacturerId)?.name}
+            value={manufacturers.find((m) => m.id === manufacturerId)?.name}
             onPress={() => setPicker('manufacturer')}
             leftIcon="store"
           />
@@ -188,6 +236,13 @@ export const MedicineFormScreen: React.FC = () => {
                 keyboardType="number-pad"
               />
             </View>
+            <Button
+              title="Scan"
+              variant="outline"
+              fullWidth={false}
+              style={styles.genBtn}
+              onPress={() => navigation.navigate('BarcodeScanner', { onScanned: (code) => setBarcode(code.slice(0, 13)) })}
+            />
             <Button
               title="Generate"
               variant="outline"
@@ -252,14 +307,6 @@ export const MedicineFormScreen: React.FC = () => {
           <View style={styles.rxRow}>
             <Checkbox checked={requiresRx} onPress={() => setRequiresRx((v) => !v)} label="Prescription required (Rx)" />
           </View>
-          <Input
-            label="Description"
-            value={description}
-            onChangeText={setDescription}
-            placeholder="Notes about this medicine (optional)"
-            multiline
-            style={styles.multiline}
-          />
         </Card>
 
         <View style={styles.actions}>
@@ -297,6 +344,8 @@ export const MedicineFormScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24, paddingTop: 24 },
   card: {
     padding: 16,
     marginBottom: 14,
@@ -328,11 +377,6 @@ const styles = StyleSheet.create({
   rxRow: {
     marginTop: 2,
     marginBottom: 6,
-  },
-  multiline: {
-    height: 84,
-    paddingTop: 14,
-    textAlignVertical: 'top',
   },
   actions: {
     marginTop: 2,

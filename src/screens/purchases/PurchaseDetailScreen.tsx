@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -9,13 +9,14 @@ import { DataRow } from '../../components/DataRow';
 import { StatusPill } from '../../components/StatusPill';
 import { SectionHeader } from '../../components/SectionHeader';
 import { Button } from '../../components/Button';
-import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { cancelPurchase, purchaseById, receivePurchase, supplierById } from '../../data/store';
 import { formatDateTime, formatMoney } from '../../utils/format';
 import { PurchaseStatus } from '../../types';
 import { EmptyState } from '../../components/EmptyState';
+import { useApi } from '../../api/hooks';
+import { getPurchase, receivePurchase, cancelPurchase } from '../../api/purchases.api';
+import { getSupplier } from '../../api/suppliers.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -26,30 +27,66 @@ const STATUS_TONE: Record<PurchaseStatus, 'success' | 'warning' | 'info' | 'erro
   cancelled: 'error',
 };
 
+async function loadPurchaseDetail(id: string) {
+  const purchase = await getPurchase(id);
+  const supplier = await getSupplier(purchase.supplierId).catch(() => undefined);
+  return { purchase, supplier };
+}
+
 export const PurchaseDetailScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'PurchaseDetail'>>();
-  const { user } = useAuth();
   const toast = useToast();
-  const purchase = purchaseById(route.params.id);
+  const [busy, setBusy] = useState(false);
 
-  const supplier = useMemo(
-    () => (purchase ? supplierById(purchase.supplierId) : undefined),
-    [purchase],
-  );
+  const { data, loading, error, reload } = useApi(() => loadPurchaseDetail(route.params.id), [route.params.id]);
 
-  if (!purchase) {
+  if (loading && !data) {
     return (
-      <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <AppHeader title="Purchase" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Purchase order not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
 
-  const canReceive = purchase.status === 'draft' || purchase.status === 'ordered';
-  const canCancel = purchase.status === 'draft' || purchase.status === 'ordered';
+  if (!data || error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Purchase" onBack={() => navigation.goBack()} />
+        <EmptyState icon="alert-circle" title={error ?? 'Purchase order not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+      </View>
+    );
+  }
+
+  const { purchase, supplier } = data;
+  const canReceive = purchase.status === 'draft';
+  const canCancel = purchase.status === 'draft';
+
+  const handleReceive = async () => {
+    setBusy(true);
+    try {
+      await receivePurchase(purchase.id);
+      toast.show('Stock received — batches created');
+      reload();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not receive purchase', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    setBusy(true);
+    try {
+      await cancelPurchase(purchase.id);
+      toast.show('Purchase order cancelled');
+      navigation.goBack();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not cancel purchase', 'error');
+      setBusy(false);
+    }
+  };
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -105,14 +142,7 @@ export const PurchaseDetailScreen: React.FC = () => {
         {(canReceive || canCancel || purchase.status === 'received') ? (
           <View style={styles.actions}>
             {canReceive ? (
-              <Button
-                title="Receive Stock"
-                onPress={() => {
-                  receivePurchase(purchase.id, user?.name ?? 'You');
-                  toast.show('Stock received — batches created');
-                  navigation.replace('PurchaseDetail', { id: purchase.id });
-                }}
-              />
+              <Button title="Receive Stock" onPress={handleReceive} loading={busy} />
             ) : null}
             {purchase.status === 'received' ? (
               <Button
@@ -122,15 +152,7 @@ export const PurchaseDetailScreen: React.FC = () => {
               />
             ) : null}
             {canCancel ? (
-              <Button
-                title="Cancel Order"
-                variant="ghost"
-                onPress={() => {
-                  cancelPurchase(purchase.id, user?.name ?? 'You');
-                  toast.show('Purchase order cancelled');
-                  navigation.goBack();
-                }}
-              />
+              <Button title="Cancel Order" variant="ghost" onPress={handleCancel} disabled={busy} />
             ) : null}
           </View>
         ) : null}
@@ -141,6 +163,7 @@ export const PurchaseDetailScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 16,
     paddingBottom: 40,

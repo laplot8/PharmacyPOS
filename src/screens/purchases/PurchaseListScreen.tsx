@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -12,9 +12,11 @@ import { FAB } from '../../components/FAB';
 import { EmptyState } from '../../components/EmptyState';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import { purchases, unreadCount } from '../../data/store';
 import { formatDate, formatMoney } from '../../utils/format';
 import { PurchaseStatus } from '../../types';
+import { useApi } from '../../api/hooks';
+import { listPurchases } from '../../api/purchases.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -25,12 +27,20 @@ const STATUS_TONE: Record<PurchaseStatus, 'success' | 'warning' | 'info' | 'erro
   cancelled: 'error',
 };
 
+async function loadPurchases() {
+  const [purchases, notifs] = await Promise.all([listPurchases(), listNotifications(true)]);
+  return { purchases, unread: notifs.unreadCount };
+}
+
 export const PurchaseListScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const { user } = useAuth();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<'all' | PurchaseStatus>('all');
+
+  const { data, loading } = useApi(loadPurchases);
+  const purchases = data?.purchases ?? [];
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -42,24 +52,30 @@ export const PurchaseListScreen: React.FC = () => {
         return matchesQuery && matchesStatus;
       })
       .sort((a, b) => b.at.localeCompare(a.at));
-  }, [query, status]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, query, status]);
 
-  const counts = useMemo(
-    () => ({
-      all: purchases.length,
-      draft: purchases.filter((p) => p.status === 'draft').length,
-      ordered: purchases.filter((p) => p.status === 'ordered').length,
-      received: purchases.filter((p) => p.status === 'received').length,
-    }),
-    [],
-  );
+  const counts = {
+    all: purchases.length,
+    draft: purchases.filter((p) => p.status === 'draft').length,
+    received: purchases.filter((p) => p.status === 'received').length,
+    cancelled: purchases.filter((p) => p.status === 'cancelled').length,
+  };
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader
         title="Purchases"
         subtitle="Purchase orders from suppliers"
-        bellCount={unreadCount()}
+        bellCount={data?.unread ?? 0}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <View style={styles.controls}>
@@ -67,8 +83,8 @@ export const PurchaseListScreen: React.FC = () => {
         <View style={styles.chips}>
           <Chip label={`All (${counts.all})`} selected={status === 'all'} onPress={() => setStatus('all')} />
           <Chip label={`Draft (${counts.draft})`} selected={status === 'draft'} onPress={() => setStatus('draft')} />
-          <Chip label={`Ordered (${counts.ordered})`} selected={status === 'ordered'} onPress={() => setStatus('ordered')} />
           <Chip label={`Received (${counts.received})`} selected={status === 'received'} onPress={() => setStatus('received')} />
+          <Chip label={`Cancelled (${counts.cancelled})`} selected={status === 'cancelled'} onPress={() => setStatus('cancelled')} />
         </View>
       </View>
 
@@ -106,6 +122,7 @@ export const PurchaseListScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,

@@ -7,14 +7,14 @@ import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
 import { Icon, IconName } from '../../components/Icon';
 import { MainStackParamList } from '../../navigation/types';
-import { allReports } from '../../data/reports';
+import { REPORT_CATALOG } from '../../api/reportAdapters';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 export const ReportsScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const reports = useMemo(() => allReports(), []);
+  const reports = useMemo(() => REPORT_CATALOG, []);
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -52,7 +52,7 @@ export const ReportsScreen: React.FC = () => {
         <View style={[styles.exportNote, { backgroundColor: c.infoLight }]}>
           <Icon name="download" size={16} color={c.info} />
           <Text style={[styles.exportText, { color: c.info }]}>
-            Every report supports CSV and PDF export. Signed PDFs with the pharmacy letterhead ship with Week 3.
+            CSV and PDF export are coming soon — every report below already uses live data.
           </Text>
         </View>
       </ScrollView>

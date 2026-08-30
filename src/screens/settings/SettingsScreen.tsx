@@ -11,7 +11,8 @@ import { Avatar } from '../../components/Avatar';
 import { StatusPill } from '../../components/StatusPill';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import { unreadCount } from '../../data/store';
+import { useApi } from '../../api/hooks';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -20,13 +21,14 @@ export const SettingsScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const { data } = useApi(async () => (await listNotifications(true)).unreadCount);
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader
         title="Settings"
         subtitle="Account, preferences & configuration"
-        bellCount={unreadCount()}
+        bellCount={data ?? 0}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -123,7 +125,7 @@ export const SettingsScreen: React.FC = () => {
 
         <SectionHeader title="About" />
         <Card style={styles.group}>
-          <MenuItem icon="info" title="Version" subtitle="Pharmatech POS · v1.0.0 (Week 1 UI)" />
+          <MenuItem icon="info" title="Version" subtitle="Pharmatech POS · v1.0.0" />
           <MenuItem icon="help" title="Help & Support" subtitle="care@pharmatech.pk · 042-35778900" />
         </Card>
       </ScrollView>

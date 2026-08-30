@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -12,23 +12,15 @@ import { StatusPill } from '../../components/StatusPill';
 import { LineChart } from '../../components/charts/LineChart';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import {
-  expiringBatches, lowStockMedicines, sales, stockOf, unreadCount,
-} from '../../data/store';
-import { salesTrend7d } from '../../data/reports';
 import { formatMoney, formatNumber, timeAgo } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { reportsApi } from '../../api/reports.api';
+import { getLowStock, getExpiringSoonBatches } from '../../api/inventory.api';
+import { listSales } from '../../api/sales.api';
+import { listNotifications } from '../../api/notifications.api';
+import { Sale } from '../../types';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
-
-const isToday = (iso: string) => {
-  const d = new Date(iso);
-  const now = new Date();
-  return (
-    d.getDate() === now.getDate() &&
-    d.getMonth() === now.getMonth() &&
-    d.getFullYear() === now.getFullYear()
-  );
-};
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -46,45 +38,98 @@ interface Kpi {
   onPress?: () => void;
 }
 
+function startOfToday(): string {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.toISOString();
+}
+
+async function loadDashboard(userId: string, isAdmin: boolean) {
+  const todayFrom = startOfToday();
+  const sevenDaysFrom = new Date(Date.now() - 6 * 86_400_000).toISOString();
+
+  const [trendRows, lowStock, expiring, recentSales, notifs, myTodaySalesRes] = await Promise.all([
+    reportsApi.sales({ from: sevenDaysFrom }),
+    getLowStock(),
+    getExpiringSoonBatches(30),
+    listSales({ limit: 5, ...(isAdmin ? {} : { }) }),
+    listNotifications(true),
+    isAdmin ? Promise.resolve(null) : listSales({ from: todayFrom, limit: 100 }),
+  ]);
+
+  const trendMap = new Map(trendRows.map((r) => [r._id, r.revenue]));
+  const trendLabels: string[] = [];
+  const trendValues: number[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86_400_000);
+    const key = d.toISOString().slice(0, 10);
+    trendLabels.push(d.toLocaleDateString('en-GB', { weekday: 'short' }));
+    trendValues.push(trendMap.get(key) ?? 0);
+  }
+
+  const todayRow = trendRows.find((r) => r._id === todayFrom.slice(0, 10));
+
+  let myTodayTotal = 0;
+  let myTodayCount = 0;
+  let myTodayUnits = 0;
+  let cashToday = 0;
+  let cardToday = 0;
+  let mySales: Sale[] = [];
+  if (myTodaySalesRes) {
+    mySales = myTodaySalesRes.items.filter((s) => s.cashierId === userId);
+    myTodayTotal = mySales.reduce((a, s) => a + s.total, 0);
+    myTodayCount = mySales.length;
+    myTodayUnits = mySales.reduce((a, s) => a + s.items.reduce((u, i) => u + i.qty, 0), 0);
+    cashToday = mySales.reduce((a, s) => a + s.payments.filter((p) => p.method === 'cash').reduce((x, p) => x + p.amount, 0), 0);
+    cardToday = mySales.reduce((a, s) => a + s.payments.filter((p) => p.method !== 'cash').reduce((x, p) => x + p.amount, 0), 0);
+  }
+
+  return {
+    trendLabels,
+    trendValues,
+    todayTotal: todayRow?.revenue ?? 0,
+    todayCount: todayRow?.orders ?? 0,
+    low: lowStock,
+    expiring,
+    unread: notifs.unreadCount,
+    recent: recentSales.items,
+    myRecent: mySales.slice(0, 3),
+    myTodayTotal,
+    myTodayCount,
+    myTodayUnits,
+    cashToday,
+    cardToday,
+  };
+}
+
 export const DashboardScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const { user } = useAuth();
   const navigation = useNavigation<Nav>();
   const isAdmin = user?.role === 'admin';
 
-  // Recomputed on every render — react-native-screens detaches unfocused
-  // screens, so returning here re-runs this and picks up new sales/mutations.
-  const data = (() => {
-    const mySales = sales.filter((s) => s.cashierId === user?.id);
-    const todaySales = sales.filter((s) => isToday(s.at));
-    const myTodaySales = mySales.filter((s) => isToday(s.at));
-    const sum = (list: typeof sales) => list.reduce((acc, s) => acc + s.total, 0);
-    const unitsSold = (list: typeof sales) =>
-      list.reduce((acc, s) => acc + s.items.reduce((u, i) => u + i.qty, 0), 0);
-    const low = lowStockMedicines();
-    const expiring = expiringBatches(30);
-    return {
-      trend: salesTrend7d(),
-      todayTotal: sum(todaySales),
-      todayCount: todaySales.length,
-      myTodayTotal: sum(myTodaySales.filter((s) => isToday(s.at))),
-      myTodayCount: myTodaySales.length,
-      myTodayUnits: unitsSold(myTodaySales),
-      low,
-      expiring,
-      unread: unreadCount(),
-      recent: [...sales].slice(0, 3),
-      myRecent: mySales.slice(0, 3),
-      cashToday: todaySales.reduce(
-        (acc, s) => acc + s.payments.filter((p) => p.method === 'cash').reduce((a, p) => a + p.amount - (p.change ?? 0), 0),
-        0,
-      ),
-      cardToday: todaySales.reduce(
-        (acc, s) => acc + s.payments.filter((p) => p.method !== 'cash').reduce((a, p) => a + p.amount, 0),
-        0,
-      ),
-    };
-  })();
+  const { data, loading, error } = useApi(() => loadDashboard(user!.id, isAdmin), [user?.id, isAdmin]);
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Dashboard" />
+        <View style={[styles.flex, styles.center]}>
+          <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (!data) return null;
 
   const kpis: Kpi[] = isAdmin
     ? [
@@ -176,7 +221,7 @@ export const DashboardScreen: React.FC = () => {
           <>
             <Card style={styles.card}>
               <SectionHeader title="Sales Trend" actionLabel="Reports" onAction={() => navigation.navigate('Reports')} />
-              <LineChart data={data.trend.values} labels={data.trend.labels} />
+              <LineChart data={data.trendValues} labels={data.trendLabels} />
             </Card>
 
             <Card style={styles.card}>
@@ -187,34 +232,31 @@ export const DashboardScreen: React.FC = () => {
               />
               <View style={styles.alertList}>
                 {data.low.slice(0, 2).map((m) => (
-                  <Pressable key={m.id} onPress={() => navigation.navigate('LowStock')} accessibilityRole="button">
+                  <Pressable key={m.medicineId} onPress={() => navigation.navigate('LowStock')} accessibilityRole="button">
                     <View style={styles.alertRow}>
                       <View style={[styles.alertIcon, { backgroundColor: c.warningLight }]}>
                         <Icon name="alert" size={16} color={c.warning} />
                       </View>
                       <Text style={[styles.alertText, { color: c.text }]} numberOfLines={1}>
-                        {m.name} — {stockOf(m.id)} left (min {m.minStockLevel})
+                        {m.name} — {m.currentStock} left (min {m.lowStockThreshold})
                       </Text>
                       <StatusPill status="warning" label="Low" />
                     </View>
                   </Pressable>
                 ))}
-                {data.expiring.slice(0, 1).map((b) => {
-                  const med = data.low.length >= 2 ? undefined : lowStockMedicines().find((m) => m.id === b.medicineId);
-                  return (
-                    <Pressable key={b.id} onPress={() => navigation.navigate('Expiry')} accessibilityRole="button">
-                      <View style={styles.alertRow}>
-                        <View style={[styles.alertIcon, { backgroundColor: c.errorLight }]}>
-                          <Icon name="clock" size={16} color={c.error} />
-                        </View>
-                        <Text style={[styles.alertText, { color: c.text }]} numberOfLines={1}>
-                          {med ? `${med.name} ` : ''}Batch {b.batchNo} expiring soon
-                        </Text>
-                        <StatusPill status="error" label="Expiring" />
+                {data.expiring.slice(0, 1).map((b) => (
+                  <Pressable key={b.id} onPress={() => navigation.navigate('Expiry')} accessibilityRole="button">
+                    <View style={styles.alertRow}>
+                      <View style={[styles.alertIcon, { backgroundColor: c.errorLight }]}>
+                        <Icon name="clock" size={16} color={c.error} />
                       </View>
-                    </Pressable>
-                  );
-                })}
+                      <Text style={[styles.alertText, { color: c.text }]} numberOfLines={1}>
+                        Batch {b.batchNo} expiring soon
+                      </Text>
+                      <StatusPill status="error" label="Expiring" />
+                    </View>
+                  </Pressable>
+                ))}
                 {data.low.length === 0 && data.expiring.length === 0 ? (
                   <Text style={[styles.emptyAlerts, { color: c.textSecondary }]}>All stock levels are healthy.</Text>
                 ) : null}
@@ -297,6 +339,8 @@ export const DashboardScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24 },
   content: {
     padding: 16,
     paddingBottom: 40,

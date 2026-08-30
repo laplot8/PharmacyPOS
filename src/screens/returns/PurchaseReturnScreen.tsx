@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -9,66 +9,89 @@ import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { SectionHeader } from '../../components/SectionHeader';
 import { SelectModal } from '../../components/SelectModal';
-import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { purchaseReturns, purchases } from '../../data/store';
-import { genId, formatDateTime, formatMoney } from '../../utils/format';
+import { formatDateTime, formatMoney } from '../../utils/format';
+import { useApiOnce } from '../../api/hooks';
+import { listPurchases } from '../../api/purchases.api';
+import { listBatches } from '../../api/batches.api';
+import { createPurchaseReturn } from '../../api/purchases.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 const REASONS = ['Damaged in delivery', 'Near-expiry batch supplied', 'Wrong item shipped', 'Quality complaint'];
 
+async function loadReturnData() {
+  const [purchases, batches] = await Promise.all([listPurchases({ status: 'received' }), listBatches()]);
+  // batchNo isn't unique globally, but is unique per medicine — key on both.
+  const batchIdByKey = new Map(batches.map((b) => [`${b.medicineId}::${b.batchNo}`, b.id]));
+  return { purchases, batchIdByKey };
+}
+
 export const PurchaseReturnScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'PurchaseReturn'>>();
-  const { user } = useAuth();
   const toast = useToast();
+
+  const { data, loading, error } = useApiOnce(loadReturnData);
 
   const [pickerOpen, setPickerOpen] = useState(!route.params?.purchaseId);
   const [purchaseId, setPurchaseId] = useState(route.params?.purchaseId ?? '');
   const [selected, setSelected] = useState<Record<number, number>>({});
   const [reason, setReason] = useState(REASONS[0]);
+  const [submitting, setSubmitting] = useState(false);
 
+  if (loading || !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Purchase Return" onBack={() => navigation.goBack()} />
+        <Text style={[styles.placeholderText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  const { purchases, batchIdByKey } = data;
   const purchase = purchases.find((p) => p.id === purchaseId);
-  const receivedOnly = useMemo(
-    () => purchases.filter((p) => p.status === 'received'),
-    [],
-  );
 
-  const selectedItems = useMemo(
-    () =>
-      purchase
-        ? purchase.items
-            .map((item, idx) => ({ item, qty: selected[idx] ?? 0, idx }))
-            .filter((x) => x.qty > 0)
-        : [],
-    [purchase, selected],
-  );
+  const selectedItems = purchase
+    ? purchase.items
+        .map((item, idx) => ({ item, qty: selected[idx] ?? 0, idx }))
+        .filter((x) => x.qty > 0)
+    : [];
   const returnAmount = selectedItems.reduce((s, x) => s + x.qty * x.item.unitCost, 0);
 
-  const submit = () => {
+  const submit = async () => {
     if (!purchase) return;
     if (selectedItems.length === 0) {
       toast.show('Select at least one item to return', 'error');
       return;
     }
-    purchaseReturns.unshift({
-      id: genId('PRET'),
-      returnNo: `PRET-2026-${String(purchaseReturns.length + 14).padStart(4, '0')}`,
-      purchaseId: purchase.id,
-      poNo: purchase.poNo,
-      supplierId: purchase.supplierId,
-      at: new Date().toISOString(),
-      by: user?.name ?? 'You',
-      items: selectedItems.map((x) => ({ name: x.item.name, qty: x.qty, unitCost: x.item.unitCost })),
-      amount: returnAmount,
-      reason,
-      status: 'pending',
+    const items = selectedItems.map((x) => {
+      const batchId = batchIdByKey.get(`${x.item.medicineId}::${x.item.batchNo}`);
+      return { medicineId: x.item.medicineId, batchId: batchId ?? '', quantity: x.qty };
     });
-    toast.show(`Purchase return submitted — ${formatMoney(returnAmount)} against ${purchase.poNo}`);
-    navigation.replace('Returns');
+    if (items.some((i) => !i.batchId)) {
+      toast.show('Could not match one or more items to their received batch', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await createPurchaseReturn({ purchaseId: purchase.id, items, reason });
+      toast.show(`Purchase return submitted — ${formatMoney(returnAmount)} against ${purchase.poNo}`);
+      navigation.replace('Returns');
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not submit return', 'error');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -146,11 +169,11 @@ export const PurchaseReturnScreen: React.FC = () => {
               <Text style={[styles.creditValue, { color: c.primaryDark }]}>{formatMoney(returnAmount)}</Text>
             </View>
             <Text style={[styles.note, { color: c.textSecondary }]}>
-              Submitted returns are pending until the supplier confirms — credit adjusts the supplier balance.
+              Submitting immediately restocks the return out and reduces the supplier's outstanding balance.
             </Text>
           </Card>
 
-          <Button title="Submit Purchase Return" onPress={submit} />
+          <Button title="Submit Purchase Return" onPress={submit} loading={submitting} />
         </ScrollView>
       ) : (
         <View style={styles.placeholder}>
@@ -163,7 +186,7 @@ export const PurchaseReturnScreen: React.FC = () => {
       <SelectModal
         visible={pickerOpen}
         title="Purchase Order"
-        options={receivedOnly.map((p) => ({
+        options={purchases.map((p) => ({
           id: p.id,
           label: p.poNo,
           sub: `${p.supplierName} · ${formatDateTime(p.at)}`,
@@ -179,6 +202,7 @@ export const PurchaseReturnScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,

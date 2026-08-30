@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -16,13 +16,13 @@ import { Icon } from '../../components/Icon';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import {
-  adjustStock, batchById, disposeBatchStock, medicineById, supplierById,
-  transactionsForBatch,
-} from '../../data/store';
 import { daysUntil, formatDate, formatDateTime, formatMoney } from '../../utils/format';
 import { StockTxType } from '../../types';
 import { EmptyState } from '../../components/EmptyState';
+import { useApi } from '../../api/hooks';
+import { getBatch, getBatchTransactions, adjustStock, disposeBatch } from '../../api/batches.api';
+import { getMedicine } from '../../api/medicines.api';
+import { listSuppliers } from '../../api/suppliers.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -44,6 +44,17 @@ const TX_TONE: Record<StockTxType, 'success' | 'error' | 'warning' | 'info' | 'n
   disposal: 'error',
 };
 
+async function loadBatchDetail(id: string) {
+  const batch = await getBatch(id);
+  const [medicine, transactions, suppliers] = await Promise.all([
+    getMedicine(batch.medicineId),
+    getBatchTransactions(id),
+    batch.supplierId ? listSuppliers() : Promise.resolve([]),
+  ]);
+  const supplierName = batch.supplierId ? suppliers.find((s) => s.id === batch.supplierId)?.name : undefined;
+  return { batch, medicine, transactions, supplierName };
+}
+
 export const BatchDetailScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
@@ -52,36 +63,43 @@ export const BatchDetailScreen: React.FC = () => {
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
 
+  const { data, loading, error, reload } = useApi(() => loadBatchDetail(route.params.id), [route.params.id]);
+
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [adjustMode, setAdjustMode] = useState<'add' | 'remove'>('add');
   const [adjustQty, setAdjustQty] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustError, setAdjustError] = useState<string | undefined>();
+  const [adjustSaving, setAdjustSaving] = useState(false);
 
   const [disposeOpen, setDisposeOpen] = useState(false);
   const [disposeQty, setDisposeQty] = useState('');
   const [disposeReason, setDisposeReason] = useState('');
   const [disposeError, setDisposeError] = useState<string | undefined>();
+  const [disposeSaving, setDisposeSaving] = useState(false);
 
-  const batch = batchById(route.params.id);
-  const medicine = batch ? medicineById(batch.medicineId) : undefined;
-  // Plain compute — adjustments/disposals mutate arrays, and the screen must
-  // reflect them immediately after the modal closes.
-  const transactions = batch ? transactionsForBatch(batch.id) : [];
-
-  if (!batch || !medicine) {
+  if (loading && !data) {
     return (
-      <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <AppHeader title="Batch" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Batch not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
 
+  if (!data || error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Batch" onBack={() => navigation.goBack()} />
+        <EmptyState icon="alert-circle" title={error ?? 'Batch not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+      </View>
+    );
+  }
+
+  const { batch, medicine, transactions, supplierName } = data;
   const days = daysUntil(batch.expiry);
   const level = medicine.minStockLevel > 0 ? Math.min(1, batch.quantity / (medicine.minStockLevel * 2)) : 0.5;
 
-  const submitAdjust = () => {
+  const submitAdjust = async () => {
     const qty = Number(adjustQty);
     if (!qty || qty <= 0) {
       setAdjustError('Enter a valid quantity');
@@ -91,15 +109,23 @@ export const BatchDetailScreen: React.FC = () => {
       setAdjustError('Reason is required for adjustments');
       return;
     }
-    adjustStock(batch.id, adjustMode === 'add' ? qty : -qty, adjustReason.trim(), user?.name ?? 'You');
-    toast.show('Stock adjusted');
-    setAdjustOpen(false);
-    setAdjustQty('');
-    setAdjustReason('');
-    setAdjustError(undefined);
+    setAdjustSaving(true);
+    try {
+      await adjustStock(batch.id, adjustMode === 'add' ? 'in' : 'out', qty, adjustReason.trim());
+      toast.show('Stock adjusted');
+      setAdjustOpen(false);
+      setAdjustQty('');
+      setAdjustReason('');
+      setAdjustError(undefined);
+      reload();
+    } catch (e) {
+      setAdjustError(e instanceof Error ? e.message : 'Could not adjust stock');
+    } finally {
+      setAdjustSaving(false);
+    }
   };
 
-  const submitDispose = () => {
+  const submitDispose = async () => {
     const qty = Number(disposeQty);
     if (!qty || qty <= 0 || qty > batch.quantity) {
       setDisposeError('Enter a valid quantity to dispose');
@@ -109,12 +135,20 @@ export const BatchDetailScreen: React.FC = () => {
       setDisposeError('Disposal reason is required');
       return;
     }
-    disposeBatchStock(batch.id, qty, disposeReason.trim(), user?.name ?? 'You');
-    toast.show('Disposal recorded');
-    setDisposeOpen(false);
-    setDisposeQty('');
-    setDisposeReason('');
-    setDisposeError(undefined);
+    setDisposeSaving(true);
+    try {
+      await disposeBatch(batch.id, qty, disposeReason.trim());
+      toast.show('Disposal recorded');
+      setDisposeOpen(false);
+      setDisposeQty('');
+      setDisposeReason('');
+      setDisposeError(undefined);
+      reload();
+    } catch (e) {
+      setDisposeError(e instanceof Error ? e.message : 'Could not record disposal');
+    } finally {
+      setDisposeSaving(false);
+    }
   };
 
   return (
@@ -131,7 +165,7 @@ export const BatchDetailScreen: React.FC = () => {
             value={formatDate(batch.expiry)}
             valueColor={days < 0 ? c.error : days <= 30 ? c.warning : c.text}
           />
-          <DataRow label="Supplier" value={supplierById(batch.supplierId ?? '')?.name ?? '—'} />
+          <DataRow label="Supplier" value={supplierName ?? '—'} />
           <DataRow label="Purchase Price" value={formatMoney(batch.purchasePrice)} />
           <DataRow label="Received" value={formatDate(batch.receivedAt)} />
           <View style={styles.pillRow}>
@@ -250,8 +284,8 @@ export const BatchDetailScreen: React.FC = () => {
           error={adjustError}
         />
         <View style={styles.modalActions}>
-          <Button title="Apply Adjustment" onPress={submitAdjust} />
-          <Button title="Cancel" variant="ghost" onPress={() => setAdjustOpen(false)} />
+          <Button title="Apply Adjustment" onPress={submitAdjust} loading={adjustSaving} />
+          <Button title="Cancel" variant="ghost" onPress={() => setAdjustOpen(false)} disabled={adjustSaving} />
         </View>
       </AppModal>
 
@@ -277,8 +311,8 @@ export const BatchDetailScreen: React.FC = () => {
           error={disposeError}
         />
         <View style={styles.modalActions}>
-          <Button title="Record Disposal" onPress={submitDispose} />
-          <Button title="Cancel" variant="ghost" onPress={() => setDisposeOpen(false)} />
+          <Button title="Record Disposal" onPress={submitDispose} loading={disposeSaving} />
+          <Button title="Cancel" variant="ghost" onPress={() => setDisposeOpen(false)} disabled={disposeSaving} />
         </View>
       </AppModal>
     </View>
@@ -287,6 +321,7 @@ export const BatchDetailScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 16,
     paddingBottom: 40,

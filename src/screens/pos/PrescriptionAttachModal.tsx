@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '../../theme';
 import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icon';
 import { StatusPill } from '../../components/StatusPill';
 import { SearchInput } from '../../components/SearchInput';
 import { Prescription } from '../../types';
-import { prescriptions } from '../../data/store';
+import { listPrescriptions } from '../../api/prescriptions.api';
 import { formatDate } from '../../utils/format';
 
 interface PrescriptionAttachModalProps {
@@ -21,10 +21,18 @@ export const PrescriptionAttachModal: React.FC<PrescriptionAttachModalProps> = (
 }) => {
   const { themeColors: c } = useAppTheme();
   const [query, setQuery] = useState('');
+  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
+  const [loading, setLoading] = useState(false);
 
-  const open = prescriptions.filter(
-    (p) => !p.linkedSaleId && p.status !== 'rejected' && p.status !== 'attached',
-  );
+  useEffect(() => {
+    if (!visible) return;
+    setLoading(true);
+    listPrescriptions()
+      .then(setPrescriptions)
+      .finally(() => setLoading(false));
+  }, [visible]);
+
+  const open = prescriptions.filter((p) => !p.linkedSaleId && p.status !== 'rejected');
   const filtered = open.filter((p) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
@@ -44,6 +52,7 @@ export const PrescriptionAttachModal: React.FC<PrescriptionAttachModalProps> = (
       </View>
 
       <SearchInput value={query} onChangeText={setQuery} placeholder="Search patient or doctor..." />
+      {loading ? <ActivityIndicator color={c.primary} style={styles.loading} /> : null}
 
       <FlatList
         data={filtered}
@@ -67,7 +76,7 @@ export const PrescriptionAttachModal: React.FC<PrescriptionAttachModalProps> = (
                 {item.patientName} · {item.doctor}
               </Text>
               <Text style={[styles.rowSub, { color: c.textSecondary }]}>
-                {formatDate(item.date)} · {item.items.length} medicines
+                {formatDate(item.date)}
               </Text>
             </View>
             <StatusPill
@@ -112,6 +121,9 @@ const styles = StyleSheet.create({
   list: {
     marginTop: 10,
     maxHeight: 320,
+  },
+  loading: {
+    marginTop: 12,
   },
   row: {
     flexDirection: 'row',

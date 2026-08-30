@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -15,14 +15,36 @@ import { SectionHeader } from '../../components/SectionHeader';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import {
-  allBatchesOf, brandById, categoryById, deleteMedicine, manufacturerById,
-  medicineById, stockOf, unreadCount,
-} from '../../data/store';
 import { daysUntil, formatDate, formatMoney } from '../../utils/format';
 import { EmptyState } from '../../components/EmptyState';
+import { useApi } from '../../api/hooks';
+import { getMedicine, setMedicineActive } from '../../api/medicines.api';
+import { listBatches } from '../../api/batches.api';
+import { categoriesApi, brandsApi, manufacturersApi } from '../../api/catalog.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
+
+async function loadMedicineDetail(id: string) {
+  const [medicine, batches, categories, brands, manufacturers, notifs] = await Promise.all([
+    getMedicine(id),
+    listBatches({ medicineId: id }),
+    categoriesApi.list(),
+    brandsApi.list(),
+    manufacturersApi.list(),
+    listNotifications(true),
+  ]);
+  const stock = batches.filter((b) => new Date(b.expiry).getTime() > Date.now()).reduce((a, b) => a + b.quantity, 0);
+  return {
+    medicine,
+    batches,
+    stock,
+    categoryName: categories.find((c) => c.id === medicine.categoryId)?.name,
+    brandName: brands.find((b) => b.id === medicine.brandId)?.name,
+    manufacturerName: manufacturers.find((m) => m.id === medicine.manufacturerId)?.name,
+    unread: notifs.unreadCount,
+  };
+}
 
 export const MedicineDetailScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
@@ -31,24 +53,44 @@ export const MedicineDetailScreen: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const isAdmin = user?.role === 'admin';
 
-  const medicine = medicineById(route.params.id);
-  // Plain compute (not memoized): edits from MedicineForm mutate this object,
-  // and a memo would keep showing the pre-edit values when the user pops back.
-  const batches = medicine ? allBatchesOf(medicine.id) : [];
+  const { data, loading, error } = useApi(() => loadMedicineDetail(route.params.id), [route.params.id]);
 
-  if (!medicine) {
+  if (loading && !data) {
     return (
-      <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <AppHeader title="Medicine" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Medicine not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
 
-  const stock = stockOf(medicine.id);
+  if (!data || error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Medicine" onBack={() => navigation.goBack()} />
+        <EmptyState icon="alert-circle" title={error ?? 'Medicine not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+      </View>
+    );
+  }
+
+  const { medicine, batches, stock, categoryName, brandName, manufacturerName } = data;
   const level = medicine.minStockLevel > 0 ? Math.min(1, stock / (medicine.minStockLevel * 2)) : 0.5;
+
+  const handleDeactivate = async () => {
+    setDeleting(true);
+    try {
+      await setMedicineActive(medicine.id, false);
+      setDeleteOpen(false);
+      toast.show('Medicine deactivated');
+      navigation.goBack();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not deactivate medicine', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -56,7 +98,7 @@ export const MedicineDetailScreen: React.FC = () => {
         title={medicine.name}
         subtitle={medicine.requiresRx ? 'Prescription required' : 'Over the counter'}
         onBack={() => navigation.goBack()}
-        bellCount={unreadCount()}
+        bellCount={data.unread}
         onBellPress={() => navigation.navigate('Notifications')}
         actions={
           isAdmin ? (
@@ -88,9 +130,6 @@ export const MedicineDetailScreen: React.FC = () => {
               </View>
             </View>
           </View>
-          {medicine.description ? (
-            <Text style={[styles.description, { color: c.textSecondary }]}>{medicine.description}</Text>
-          ) : null}
         </Card>
 
         <Card style={styles.card}>
@@ -116,9 +155,9 @@ export const MedicineDetailScreen: React.FC = () => {
 
         <Card style={styles.card}>
           <SectionHeader title="Catalog Info" />
-          <DataRow label="Category" value={categoryById(medicine.categoryId)?.name} />
-          <DataRow label="Brand" value={brandById(medicine.brandId)?.name} />
-          <DataRow label="Manufacturer" value={manufacturerById(medicine.manufacturerId)?.name} />
+          <DataRow label="Category" value={categoryName} />
+          <DataRow label="Brand" value={brandName} />
+          <DataRow label="Manufacturer" value={manufacturerName} />
           <DataRow label="Barcode" value={medicine.barcode} />
         </Card>
 
@@ -153,7 +192,7 @@ export const MedicineDetailScreen: React.FC = () => {
               onPress={() => navigation.navigate('BarcodePrint', { medicineId: medicine.id })}
             />
             <Button
-              title="Delete Medicine"
+              title="Deactivate Medicine"
               variant="ghost"
               onPress={() => setDeleteOpen(true)}
             />
@@ -162,22 +201,14 @@ export const MedicineDetailScreen: React.FC = () => {
       </ScrollView>
 
       <AppModal visible={deleteOpen} onClose={() => setDeleteOpen(false)}>
-        <Text style={[styles.modalTitle, { color: c.text }]}>Delete Medicine?</Text>
+        <Text style={[styles.modalTitle, { color: c.text }]}>Deactivate Medicine?</Text>
         <Text style={[styles.modalMessage, { color: c.textSecondary }]}>
-          {medicine.name} will be removed from the catalog. Existing batches and sales
-          history are kept for records. This action is logged in the audit trail.
+          {medicine.name} will be hidden from the active catalog and can no longer be sold. Existing
+          batches and sales history are kept for records. This action is logged in the audit trail.
         </Text>
         <View style={styles.modalActions}>
-          <Button
-            title="Delete"
-            onPress={() => {
-              deleteMedicine(medicine.id);
-              setDeleteOpen(false);
-              toast.show('Medicine deleted');
-              navigation.goBack();
-            }}
-          />
-          <Button title="Cancel" variant="ghost" onPress={() => setDeleteOpen(false)} />
+          <Button title="Deactivate" onPress={handleDeactivate} loading={deleting} />
+          <Button title="Cancel" variant="ghost" onPress={() => setDeleteOpen(false)} disabled={deleting} />
         </View>
       </AppModal>
     </View>
@@ -186,6 +217,7 @@ export const MedicineDetailScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   editBtn: {
     width: 38,
     height: 38,
@@ -229,11 +261,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 7,
     marginTop: 8,
-  },
-  description: {
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 12,
   },
   progressWrap: {
     marginVertical: 10,

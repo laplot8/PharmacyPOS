@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -10,9 +10,10 @@ import { Chip } from '../../components/Chip';
 import { EmptyState } from '../../components/EmptyState';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { markAllNotificationsRead, markNotificationRead, notifications } from '../../data/store';
 import { timeAgo } from '../../utils/format';
-import { AppNotification, NotificationType } from '../../types';
+import { NotificationType } from '../../types';
+import { useApi } from '../../api/hooks';
+import { listNotifications, markNotificationRead, markAllNotificationsRead } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -38,18 +39,22 @@ export const NotificationsScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const toast = useToast();
   const [filter, setFilter] = useState<'all' | NotificationType>('all');
-  const [snapshot, setSnapshot] = useState<AppNotification[]>(() =>
-    [...notifications].sort((a, b) => b.at.localeCompare(a.at)),
-  );
 
-  const resync = () => setSnapshot([...notifications].sort((a, b) => b.at.localeCompare(a.at)));
+  const { data, loading, reload } = useApi(async () => {
+    const res = await listNotifications();
+    return { items: [...res.items].sort((a, b) => b.at.localeCompare(a.at)), unread: res.unreadCount };
+  });
 
-  const rows = useMemo(
-    () => (filter === 'all' ? snapshot : snapshot.filter((n) => n.type === filter)),
-    [filter, snapshot],
-  );
+  const rows = (data?.items ?? []).filter((n) => filter === 'all' || n.type === filter);
+  const unread = data?.unread ?? 0;
 
-  const unread = snapshot.filter((n) => !n.read).length;
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -59,7 +64,14 @@ export const NotificationsScreen: React.FC = () => {
         onBack={() => navigation.goBack()}
         actions={
           unread > 0 ? (
-            <Pressable onPress={() => { markAllNotificationsRead(); resync(); toast.show('All notifications marked read'); }} accessibilityRole="button">
+            <Pressable
+              onPress={async () => {
+                await markAllNotificationsRead();
+                reload();
+                toast.show('All notifications marked read');
+              }}
+              accessibilityRole="button"
+            >
               <Text style={[styles.markAll, { color: c.primary }]}>Mark all read</Text>
             </Pressable>
           ) : (
@@ -82,10 +94,10 @@ export const NotificationsScreen: React.FC = () => {
         contentContainerStyle={styles.list}
         renderItem={({ item: n }) => (
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               if (!n.read) {
-                markNotificationRead(n.id);
-                resync();
+                await markNotificationRead(n.id);
+                reload();
               }
             }}
             accessibilityRole="button"
@@ -135,6 +147,7 @@ export const NotificationsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   markAll: {
     fontSize: 12.5,
     fontWeight: '700',

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -7,9 +7,10 @@ import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { MainStackParamList } from '../../navigation/types';
-import { saleById } from '../../data/store';
 import { formatMoney, formatDateTime } from '../../utils/format';
 import { EmptyState } from '../../components/EmptyState';
+import { useApiOnce } from '../../api/hooks';
+import { getSale } from '../../api/sales.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -24,12 +25,20 @@ export const SaleConfirmationScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'SaleConfirmation'>>();
-  const sale = saleById(route.params.saleId);
+  const { data: sale, loading, error } = useApiOnce(() => getSale(route.params.saleId), [route.params.saleId]);
 
-  if (!sale) {
+  if (loading) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (!sale || error) {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
-        <EmptyState icon="alert-circle" title="Sale not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState icon="alert-circle" title={error ?? 'Sale not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
       </View>
     );
   }
@@ -91,6 +100,7 @@ export const SaleConfirmationScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 20,
     paddingBottom: 40,

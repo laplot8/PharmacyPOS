@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -13,7 +13,8 @@ import { BarChart } from '../../components/charts/BarChart';
 import { DonutChart } from '../../components/charts/DonutChart';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { reportById } from '../../data/reports';
+import { buildReportDef } from '../../api/reportAdapters';
+import { useApi } from '../../api/hooks';
 import { EmptyState } from '../../components/EmptyState';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
@@ -32,13 +33,21 @@ export const ReportDetailScreen: React.FC = () => {
   const route = useRoute<RouteProp<MainStackParamList, 'ReportDetail'>>();
   const toast = useToast();
   const [period, setPeriod] = useState('week');
-  const report = useMemo(() => reportById(route.params.reportId), [route.params.reportId]);
+  const { data: report, loading, error } = useApi(() => buildReportDef(route.params.reportId, period), [route.params.reportId, period]);
 
-  if (!report) {
+  if (loading && !report) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (!report || error) {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Report" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title="Report not found" onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState icon="alert-circle" title={error ?? 'Report not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
       </View>
     );
   }
@@ -133,7 +142,7 @@ export const ReportDetailScreen: React.FC = () => {
             title="Export PDF"
             variant="outline"
             style={styles.exportBtn}
-            onPress={() => toast.show('PDF export ships with Week 3', 'info')}
+            onPress={() => toast.show('PDF export is not available in this build', 'info')}
           />
         </View>
       </ScrollView>
@@ -149,6 +158,7 @@ const chunk = <T,>(list: T[], size: number): T[][] => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   content: {
     padding: 16,
     paddingBottom: 40,

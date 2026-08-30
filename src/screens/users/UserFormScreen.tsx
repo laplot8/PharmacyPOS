@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -12,9 +12,10 @@ import { Icon } from '../../components/Icon';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { upsertUser, userById } from '../../data/store';
 import { isValidEmail, isValidPhone } from '../../utils/validators';
-import { UserRole } from '../../types';
+import { AppUser, UserRole } from '../../types';
+import { useApiOnce } from '../../api/hooks';
+import { getUser, createUser, updateUser, setUserActive } from '../../api/users.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -22,8 +23,33 @@ export const UserFormScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'UserForm'>>();
+  const id = route.params?.id;
+  const { data: editing, loading, error } = useApiOnce(() => (id ? getUser(id) : Promise.resolve(undefined)), [id]);
+
+  if (loading) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="User" onBack={() => navigation.goBack()} />
+        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+      </View>
+    );
+  }
+
+  return <UserFormInner editing={editing ?? undefined} />;
+};
+
+const UserFormInner: React.FC<{ editing?: AppUser }> = ({ editing }) => {
+  const { themeColors: c } = useAppTheme();
+  const navigation = useNavigation<Nav>();
   const toast = useToast();
-  const editing = route.params?.id ? userById(route.params.id) : undefined;
 
   const emailRef = useRef<import('react-native').TextInputInstance>(null);
   const phoneRef = useRef<import('react-native').TextInputInstance>(null);
@@ -38,31 +64,36 @@ export const UserFormScreen: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
 
-  const save = () => {
+  const save = async () => {
     const next: typeof errors = {};
     if (!name.trim()) next.name = 'Name is required';
-    if (!email.trim()) next.email = 'Email is required';
-    else if (!isValidEmail(email)) next.email = 'Enter a valid email';
-    if (!phone.trim()) next.phone = 'Phone is required';
-    else if (!isValidPhone(phone)) next.phone = 'Enter a valid phone number';
-    if (!editing && password.length < 6) next.password = 'Use at least 6 characters';
+    if (!editing) {
+      if (!email.trim()) next.email = 'Email is required';
+      else if (!isValidEmail(email)) next.email = 'Enter a valid email';
+      if (!password || password.length < 8) next.password = 'Use at least 8 characters';
+    }
+    if (phone.trim() && !isValidPhone(phone)) next.phone = 'Enter a valid phone number';
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 
     setSaving(true);
-    setTimeout(() => {
-      upsertUser({
-        id: editing?.id,
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        phone: phone.trim(),
-        role,
-        status: status ? 'active' : 'inactive',
-      });
-      toast.show(editing ? 'User updated' : 'User created');
-      setSaving(false);
+    try {
+      if (editing) {
+        await updateUser(editing.id, { name: name.trim(), phone: phone.trim() || undefined, role });
+        if (status !== (editing.status === 'active')) {
+          await setUserActive(editing.id, status);
+        }
+        toast.show('User updated');
+      } else {
+        await createUser({ name: name.trim(), email: email.trim().toLowerCase(), phone: phone.trim() || undefined, password, role });
+        toast.show('User created');
+      }
       navigation.goBack();
-    }, 700);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save user', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -92,6 +123,7 @@ export const UserFormScreen: React.FC = () => {
             placeholder="user@pharmatech.pk"
             keyboardType="email-address"
             autoCapitalize="none"
+            editable={!editing}
             error={errors.email}
             returnKeyType="next"
             onSubmitEditing={() => phoneRef.current?.focus()}
@@ -100,7 +132,6 @@ export const UserFormScreen: React.FC = () => {
           <Input
             ref={phoneRef}
             label="Phone"
-            required
             value={phone}
             onChangeText={setPhone}
             leftIcon="phone"
@@ -120,7 +151,7 @@ export const UserFormScreen: React.FC = () => {
               onChangeText={setPassword}
               leftIcon="lock"
               secureTextEntry
-              placeholder="Min 6 characters — user changes on first login"
+              placeholder="Min 8 characters — user changes on first login"
               error={errors.password}
               returnKeyType="done"
             />
@@ -154,9 +185,11 @@ export const UserFormScreen: React.FC = () => {
               </Pressable>
             ))}
           </View>
-          <View style={styles.statusRow}>
-            <Checkbox checked={status} onPress={() => setStatus((v) => !v)} label="Account active (can sign in)" />
-          </View>
+          {editing ? (
+            <View style={styles.statusRow}>
+              <Checkbox checked={status} onPress={() => setStatus((v) => !v)} label="Account active (can sign in)" />
+            </View>
+          ) : null}
           {editing ? (
             <Button
               title="View Login & Activity History"
@@ -176,6 +209,8 @@ export const UserFormScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  errorText: { textAlign: 'center', paddingHorizontal: 24, paddingTop: 24 },
   card: {
     padding: 16,
     marginBottom: 14,

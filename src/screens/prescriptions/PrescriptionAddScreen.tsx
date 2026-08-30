@@ -14,19 +14,26 @@ import { SelectModal } from '../../components/SelectModal';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { customers, prescriptions } from '../../data/store';
+import { useApiOnce } from '../../api/hooks';
+import { listCustomers } from '../../api/customers.api';
+import { createPrescription } from '../../api/prescriptions.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
 /**
- * Add Prescription (Camera / Upload) — UI-ONLY capture step in Week 1.
- * The "Analyze with AI" action routes to the AI Review demo screen; real
- * OCR + AI verification ships after Week 3.
+ * Add Prescription — manual entry, wired to the real API (Week 3 Day 19). The
+ * camera/upload capture UI stays a visual placeholder (no real file host is
+ * wired up yet, so nothing is actually uploaded — the prescription is saved
+ * without images rather than sending a fake URL the backend would reject).
+ * "Analyze with AI" is gone: AI Analysis Review stays disconnected per the
+ * plan — see PrescriptionDetailScreen's disabled AI button.
  */
 export const PrescriptionAddScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const toast = useToast();
+
+  const { data: customers, loading: loadingCustomers } = useApiOnce(() => listCustomers());
 
   const [source, setSource] = useState<'camera' | 'upload'>('camera');
   const [captured, setCaptured] = useState(false);
@@ -35,14 +42,37 @@ export const PrescriptionAddScreen: React.FC = () => {
   const [doctor, setDoctor] = useState('');
   const [notes, setNotes] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const doctorRef = useRef<TextInputInstance>(null);
 
   const patientName = useMemo(() => {
-    const found = customers.find((cu) => cu.id === patientId);
+    const found = customers?.find((cu) => cu.id === patientId);
     return found?.name ?? walkInName;
-  }, [patientId, walkInName]);
+  }, [customers, patientId, walkInName]);
 
-  const canReview = !!patientName.trim() && !!doctor.trim() && captured;
+  const canSave = !!patientName.trim();
+
+  const save = async () => {
+    if (!canSave) {
+      toast.show('Enter a patient name first', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const rx = await createPrescription({
+        customerId: patientId || undefined,
+        patientName: patientName.trim(),
+        doctorName: doctor.trim() || undefined,
+        notes: notes.trim() || undefined,
+      });
+      toast.show('Prescription saved');
+      navigation.replace('PrescriptionDetail', { id: rx.id });
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not save prescription', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -70,14 +100,14 @@ export const PrescriptionAddScreen: React.FC = () => {
                 <View style={[styles.corner, styles.br]} />
                 <Icon name="camera" size={34} color={c.textDisabled} />
                 <Text style={[styles.captureHint, { color: c.textSecondary }]}>
-                  {captured ? 'rx-capture-1.jpg attached' : 'Center the prescription page'}
+                  {captured ? 'rx-capture-1.jpg attached (demo)' : 'Center the prescription page'}
                 </Text>
               </View>
             ) : (
               <View style={[styles.dropzone, { borderColor: c.primary }]}>
                 <Icon name="upload" size={30} color={c.primary} />
                 <Text style={[styles.dropText, { color: c.text }]}>
-                  {captured ? 'rx-upload-1.jpg attached' : 'Tap to choose a file'}
+                  {captured ? 'rx-upload-1.jpg attached (demo)' : 'Tap to choose a file'}
                 </Text>
                 <Text style={[styles.dropHint, { color: c.textSecondary }]}>JPG or PNG · max 10 MB</Text>
               </View>
@@ -90,7 +120,7 @@ export const PrescriptionAddScreen: React.FC = () => {
                   variant={captured ? 'outline' : 'primary'}
                   onPress={() => {
                     setCaptured((v) => !v);
-                    if (!captured) toast.show('Photo captured (demo)');
+                    if (!captured) toast.show('Photo captured (image upload not available in this build)', 'info');
                   }}
                 />
               ) : (
@@ -99,7 +129,7 @@ export const PrescriptionAddScreen: React.FC = () => {
                   variant={captured ? 'outline' : 'primary'}
                   onPress={() => {
                     setCaptured((v) => !v);
-                    if (!captured) toast.show('File attached (demo)');
+                    if (!captured) toast.show('File attached (image upload not available in this build)', 'info');
                   }}
                 />
               )}
@@ -110,8 +140,8 @@ export const PrescriptionAddScreen: React.FC = () => {
         <Card style={styles.card}>
           <SelectField
             label="Registered Patient"
-            value={patientId ? patientsLabel(patientId) : undefined}
-            placeholder="Search registered customers"
+            value={patientId ? customers?.find((cu) => cu.id === patientId)?.name : undefined}
+            placeholder={loadingCustomers ? 'Loading customers…' : 'Search registered customers'}
             onPress={() => setPickerOpen(true)}
             leftIcon="user"
           />
@@ -127,7 +157,6 @@ export const PrescriptionAddScreen: React.FC = () => {
           <Input
             ref={doctorRef}
             label="Prescribed By (Doctor)"
-            required
             value={doctor}
             onChangeText={setDoctor}
             placeholder="e.g. Dr. Kamran Siddiqui"
@@ -139,53 +168,29 @@ export const PrescriptionAddScreen: React.FC = () => {
         <View style={[styles.aiNote, { backgroundColor: c.infoLight }]}>
           <Icon name="verified" size={16} color={c.info} />
           <Text style={[styles.aiNoteText, { color: c.info }]}>
-            The AI assistant reads the prescription and suggests medicines automatically.
-            Full OCR + verification ships after Week 3 — review the demo now.
+            AI-assisted medicine detection is coming soon. For now, this saves as a manual entry an
+            Admin can verify.
           </Text>
         </View>
 
         <Button
-          title="Analyze with AI Assistant"
-          disabled={!canReview}
-          onPress={() => {
-            if (!canReview) {
-              toast.show('Capture the prescription, patient and doctor first', 'error');
-              return;
-            }
-            // Create a pending demo prescription then open the AI review.
-            const rx = {
-              id: `RX-${Date.now().toString(36)}`,
-              patientName: patientName.trim(),
-              customerId: patientId || undefined,
-              doctor: doctor.trim(),
-              date: new Date().toISOString(),
-              source,
-              status: 'pending' as const,
-              items: [],
-              notes: notes.trim() || undefined,
-              images: [source === 'camera' ? 'rx-capture-1.jpg' : 'rx-upload-1.jpg'],
-            };
-            prescriptions.unshift(rx);
-            navigation.replace('AiReview', { prescriptionId: rx.id });
-          }}
+          title="Save Prescription"
+          disabled={!canSave}
+          loading={saving}
+          onPress={save}
         />
       </KeyboardAwareScreen>
 
       <SelectModal
         visible={pickerOpen}
         title="Patient"
-        options={customers.map((cu) => ({ id: cu.id, label: cu.name, sub: cu.phone }))}
+        options={(customers ?? []).map((cu) => ({ id: cu.id, label: cu.name, sub: cu.phone }))}
         selectedId={patientId}
         onSelect={setPatientId}
         onClose={() => setPickerOpen(false)}
       />
     </View>
   );
-};
-
-const patientsLabel = (id: string) => {
-  const found = customers.find((cu) => cu.id === id);
-  return found ? `${found.name} · ${found.phone}` : undefined;
 };
 
 const styles = StyleSheet.create({

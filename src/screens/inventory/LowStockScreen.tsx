@@ -1,5 +1,5 @@
 import React from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,16 +11,44 @@ import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { MainStackParamList } from '../../navigation/types';
-import { lowStockMedicines, stockOf, unreadCount } from '../../data/store';
 import { formatMoney } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { getLowStock } from '../../api/inventory.api';
+import { listMedicines } from '../../api/medicines.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
+
+async function loadLowStock() {
+  const [low, { items: medicines }, notifs] = await Promise.all([
+    getLowStock(),
+    listMedicines({ limit: 500 }),
+    listNotifications(true),
+  ]);
+  const medById = new Map(medicines.map((m) => [m.id, m]));
+  const items = low.map((r) => ({ ...r, medicine: medById.get(r.medicineId) })).filter((r) => !!r.medicine);
+  return { items, unread: notifs.unreadCount };
+}
 
 export const LowStockScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const items = lowStockMedicines();
-  const reorderCost = items.reduce((s, m) => s + Math.max(m.minStockLevel * 2 - stockOf(m.id), 0) * m.purchasePrice, 0);
+  const { data, loading } = useApi(loadLowStock);
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
+  if (!data) return null;
+
+  const { items } = data;
+  const reorderCost = items.reduce(
+    (s, r) => s + Math.max(r.lowStockThreshold * 2 - r.currentStock, 0) * r.medicine!.purchasePrice,
+    0,
+  );
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -28,12 +56,12 @@ export const LowStockScreen: React.FC = () => {
         title="Low Stock"
         subtitle={`${items.length} items at or below minimum`}
         onBack={() => navigation.goBack()}
-        bellCount={unreadCount()}
+        bellCount={data.unread}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <FlatList
         data={items}
-        keyExtractor={(m) => m.id}
+        keyExtractor={(r) => r.medicineId}
         contentContainerStyle={styles.list}
         ListHeaderComponent={
           items.length > 0 ? (
@@ -50,9 +78,9 @@ export const LowStockScreen: React.FC = () => {
             </Pressable>
           ) : undefined
         }
-        renderItem={({ item: m }) => {
-          const stock = stockOf(m.id);
-          const suggested = Math.max(m.minStockLevel * 2 - stock, 0);
+        renderItem={({ item: r }) => {
+          const m = r.medicine!;
+          const suggested = Math.max(r.lowStockThreshold * 2 - r.currentStock, 0);
           return (
             <Card style={styles.row}>
               <View style={styles.rowTop}>
@@ -62,18 +90,18 @@ export const LowStockScreen: React.FC = () => {
                     {m.generic} · {m.strength}
                   </Text>
                 </View>
-                {stock <= 0 ? (
+                {r.currentStock <= 0 ? (
                   <StatusPill status="error" label="Out of stock" />
                 ) : (
-                  <StatusPill status="warning" label={`${stock} left`} />
+                  <StatusPill status="warning" label={`${r.currentStock} left`} />
                 )}
               </View>
               <View style={styles.progressWrap}>
-                <ProgressBar value={m.minStockLevel > 0 ? Math.min(1, stock / (m.minStockLevel * 2)) : 0} />
+                <ProgressBar value={r.lowStockThreshold > 0 ? Math.min(1, r.currentStock / (r.lowStockThreshold * 2)) : 0} />
               </View>
               <View style={styles.rowBottom}>
                 <Text style={[styles.metaText, { color: c.textSecondary }]}>
-                  Min {m.minStockLevel} · In stock {stock}
+                  Min {r.lowStockThreshold} · In stock {r.currentStock}
                 </Text>
                 <Text style={[styles.suggestText, { color: c.primaryDark }]}>Reorder {suggested} units</Text>
               </View>
@@ -104,6 +132,7 @@ export const LowStockScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   list: {
     padding: 16,
     paddingBottom: 40,

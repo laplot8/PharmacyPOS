@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   StatusBar,
@@ -10,17 +10,33 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '../../navigation/AuthNavigator';
 import { useAppTheme } from '../../theme';
 import { Logo } from '../../components/Logo';
+import { useAuth } from '../../auth/AuthContext';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Splash'>;
 
+const MIN_DISPLAY_MS = 900;
+
+/**
+ * Doubles as the auto-login screen: stays up while `AuthContext` validates a
+ * persisted token against `/auth/me`. If that resolves to a real user,
+ * `RootNavigator` swaps the whole stack to the Main app on its own (no
+ * navigation call needed here) — this screen only navigates itself to
+ * SignIn once auth finishes initializing and no session was restored.
+ * A short minimum display time avoids an instant flash on a fast/cached check.
+ */
 export const SplashScreen: React.FC<Props> = ({ navigation }) => {
   const { themeColors: colors } = useAppTheme();
+  const { initializing, user } = useAuth();
+  const mountedAt = useRef(Date.now());
+
   useEffect(() => {
-    const timer = setTimeout(() => {
-      navigation.replace('SignIn');
-    }, 2200);
+    if (initializing) return;
+    if (user) return; // RootNavigator will swap to the Main app automatically.
+
+    const elapsed = Date.now() - mountedAt.current;
+    const timer = setTimeout(() => navigation.replace('SignIn'), Math.max(0, MIN_DISPLAY_MS - elapsed));
     return () => clearTimeout(timer);
-  }, [navigation]);
+  }, [initializing, user, navigation]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.primaryDark }]}>

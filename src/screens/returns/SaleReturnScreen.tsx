@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -10,11 +10,12 @@ import { Icon } from '../../components/Icon';
 import { SectionHeader } from '../../components/SectionHeader';
 import { SelectModal } from '../../components/SelectModal';
 import { Checkbox } from '../../components/Checkbox';
-import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
-import { recordSaleReturn, sales } from '../../data/store';
 import { formatDateTime, formatMoney } from '../../utils/format';
+import { useApiOnce } from '../../api/hooks';
+import { listSales, getSale, createSaleReturn } from '../../api/sales.api';
+import { Sale } from '../../types';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -24,44 +25,60 @@ export const SaleReturnScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'SaleReturn'>>();
-  const { user } = useAuth();
   const toast = useToast();
+
+  const { data: saleList } = useApiOnce(async () => (await listSales({ limit: 200 })).items);
 
   const [pickerOpen, setPickerOpen] = useState(!route.params?.saleId);
   const [saleId, setSaleId] = useState(route.params?.saleId ?? '');
+  const [sale, setSale] = useState<Sale | null>(null);
+  const [loadingSale, setLoadingSale] = useState(false);
   const [selected, setSelected] = useState<Record<string, number>>({});
   const [reason, setReason] = useState(REASONS[0]);
   const [restock, setRestock] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
 
-  const sale = sales.find((s) => s.id === saleId);
-  const maxByMedicine = useMemo(() => {
-    const map: Record<string, number> = {};
-    sale?.items.forEach((i) => {
-      map[i.medicineId] = (map[i.medicineId] ?? 0) + i.qty;
-    });
-    return map;
-  }, [sale]);
+  React.useEffect(() => {
+    if (!saleId) {
+      setSale(null);
+      return;
+    }
+    setLoadingSale(true);
+    getSale(saleId)
+      .then(setSale)
+      .catch(() => setSale(null))
+      .finally(() => setLoadingSale(false));
+  }, [saleId]);
 
-  const selectedItems = useMemo(
-    () =>
-      sale
-        ? sale.items
-            .filter((i) => (selected[i.medicineId] ?? 0) > 0)
-            .map((i) => ({ medicineId: i.medicineId, name: i.name, qty: selected[i.medicineId], unitPrice: i.unitPrice }))
-        : [],
-    [sale, selected],
-  );
+  // Key by batchId (not medicineId) — a sale can have two lines for the same medicine from
+  // different batches, and the backend return API needs the exact batch to restock into.
+  const selectedItems = sale
+    ? sale.items
+        .filter((i) => (selected[i.batchId] ?? 0) > 0)
+        .map((i) => ({ medicineId: i.medicineId, batchId: i.batchId, name: i.name, qty: selected[i.batchId], unitPrice: i.unitPrice }))
+    : [];
   const returnAmount = selectedItems.reduce((s, i) => s + i.qty * i.unitPrice, 0);
 
-  const submit = () => {
+  const submit = async () => {
     if (!sale) return;
     if (selectedItems.length === 0) {
       toast.show('Select at least one item to return', 'error');
       return;
     }
-    recordSaleReturn(sale.id, selectedItems, reason, restock, user?.name ?? 'You');
-    toast.show(`Return recorded — ${formatMoney(returnAmount)} refund due`);
-    navigation.replace('Returns');
+    setSubmitting(true);
+    try {
+      await createSaleReturn({
+        saleId: sale.id,
+        items: selectedItems.map((i) => ({ medicineId: i.medicineId, batchId: i.batchId, quantity: i.qty, restock })),
+        reason,
+      });
+      toast.show(`Return recorded — ${formatMoney(returnAmount)} refund due`);
+      navigation.replace('Returns');
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Could not submit return', 'error');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -80,20 +97,22 @@ export const SaleReturnScreen: React.FC = () => {
         </Pressable>
       </View>
 
-      {sale ? (
+      {loadingSale ? (
+        <ActivityIndicator color={c.primary} style={styles.loading} />
+      ) : sale ? (
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           <Card style={styles.card}>
             <SectionHeader title="Items on this invoice" />
             {sale.items.map((item) => {
-              const qty = selected[item.medicineId] ?? 0;
+              const qty = selected[item.batchId] ?? 0;
               return (
-                <View key={`${item.medicineId}-${item.batchId}`} style={styles.itemRow}>
+                <View key={item.batchId} style={styles.itemRow}>
                   <View style={styles.itemTexts}>
                     <Text style={[styles.itemName, { color: c.text }]} numberOfLines={1}>
-                      {item.name} · {item.strength}
+                      {item.name}
                     </Text>
                     <Text style={[styles.itemSub, { color: c.textSecondary }]} numberOfLines={1}>
-                      Sold {item.qty} × {formatMoney(item.unitPrice)} · Batch {item.batchNo}
+                      Sold {item.qty} × {formatMoney(item.unitPrice)}
                     </Text>
                   </View>
                   <View style={[styles.qtyStepper, { borderColor: c.border }]}>
@@ -101,7 +120,7 @@ export const SaleReturnScreen: React.FC = () => {
                       onPress={() =>
                         setSelected((prev) => ({
                           ...prev,
-                          [item.medicineId]: Math.max(0, (prev[item.medicineId] ?? 0) - 1),
+                          [item.batchId]: Math.max(0, (prev[item.batchId] ?? 0) - 1),
                         }))
                       }
                       style={styles.qtyBtn}
@@ -115,7 +134,7 @@ export const SaleReturnScreen: React.FC = () => {
                       onPress={() =>
                         setSelected((prev) => ({
                           ...prev,
-                          [item.medicineId]: Math.min(maxByMedicine[item.medicineId] ?? item.qty, (prev[item.medicineId] ?? 0) + 1),
+                          [item.batchId]: Math.min(item.qty, (prev[item.batchId] ?? 0) + 1),
                         }))
                       }
                       style={styles.qtyBtn}
@@ -162,7 +181,7 @@ export const SaleReturnScreen: React.FC = () => {
             </View>
           </Card>
 
-          <Button title="Submit Return & Approve Refund" onPress={submit} />
+          <Button title="Submit Return & Approve Refund" onPress={submit} loading={submitting} />
         </ScrollView>
       ) : (
         <View style={styles.placeholder}>
@@ -175,7 +194,7 @@ export const SaleReturnScreen: React.FC = () => {
       <SelectModal
         visible={pickerOpen}
         title="Invoice"
-        options={sales.map((s) => ({
+        options={(saleList ?? []).map((s) => ({
           id: s.id,
           label: s.invoiceNo,
           sub: `${s.customerName ?? 'Walk-in'} · ${s.items.length} items`,
@@ -194,6 +213,9 @@ export const SaleReturnScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  loading: {
+    marginTop: 24,
+  },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,

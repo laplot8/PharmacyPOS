@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,10 +11,18 @@ import { FAB } from '../../components/FAB';
 import { EmptyState } from '../../components/EmptyState';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
-import { purchases, suppliers, unreadCount } from '../../data/store';
 import { formatMoney } from '../../utils/format';
+import { useApi } from '../../api/hooks';
+import { listSuppliers } from '../../api/suppliers.api';
+import { listPurchases } from '../../api/purchases.api';
+import { listNotifications } from '../../api/notifications.api';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
+
+async function loadSuppliers() {
+  const [suppliers, purchases, notifs] = await Promise.all([listSuppliers(), listPurchases(), listNotifications(true)]);
+  return { suppliers, purchases, unread: notifs.unreadCount };
+}
 
 export const SupplierListScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
@@ -22,21 +30,33 @@ export const SupplierListScreen: React.FC = () => {
   const { user } = useAuth();
   const [query, setQuery] = useState('');
 
+  const { data, loading } = useApi(loadSuppliers);
+  const suppliers = data?.suppliers ?? [];
+
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return suppliers
       .filter((s) => !q || s.name.toLowerCase().includes(q) || s.contactPerson.toLowerCase().includes(q))
       .sort((a, b) => b.outstanding - a.outstanding);
-  }, [query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, query]);
 
   const totalDue = suppliers.reduce((s, x) => s + x.outstanding, 0);
+
+  if (loading && !data) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
+        <ActivityIndicator color={c.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader
         title="Suppliers"
         subtitle={`${suppliers.length} suppliers · ${formatMoney(totalDue, 0)} payable`}
-        bellCount={unreadCount()}
+        bellCount={data?.unread ?? 0}
         onBellPress={() => navigation.navigate('Notifications')}
       />
       <View style={styles.controls}>
@@ -47,7 +67,7 @@ export const SupplierListScreen: React.FC = () => {
         keyExtractor={(s) => s.id}
         contentContainerStyle={styles.list}
         renderItem={({ item: s }) => {
-          const orderCount = purchases.filter((p) => p.supplierId === s.id).length;
+          const orderCount = data?.purchases.filter((p) => p.supplierId === s.id).length ?? 0;
           return (
             <Pressable onPress={() => navigation.navigate('SupplierProfile', { id: s.id })} accessibilityRole="button">
               <Card style={styles.row}>
@@ -82,6 +102,7 @@ export const SupplierListScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   controls: {
     paddingHorizontal: 16,
     paddingTop: 12,
