@@ -9,6 +9,8 @@ export const navigationRef = createNavigationContainerRef<MainStackParamList>();
 /** Pop the stack to root, then navigate to a drawer destination. */
 export const navigateFromDrawer = (name: keyof MainStackParamList) => {
   if (!navigationRef.isReady()) return;
-  navigationRef.dispatch(StackActions.popToTop());
+  if (navigationRef.canGoBack()) {
+    navigationRef.dispatch(StackActions.popToTop());
+  }
   (navigationRef.navigate as (n: keyof MainStackParamList) => void)(name);
 };

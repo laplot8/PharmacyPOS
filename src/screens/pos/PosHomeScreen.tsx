@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
 import { AppHeader } from '../../components/AppHeader';
@@ -41,6 +41,7 @@ async function loadPosCatalog() {
 export const PosHomeScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
+  const route = useRoute<RouteProp<MainStackParamList, 'POS'>>();
   const toast = useToast();
 
   const { data, loading, error, reload } = useApi(loadPosCatalog);
@@ -139,6 +140,14 @@ export const PosHomeScreen: React.FC = () => {
     }
   };
 
+  React.useEffect(() => {
+    if (route.params?.scannedBarcode) {
+      const code = route.params.scannedBarcode;
+      navigation.setParams({ scannedBarcode: undefined });
+      handleBarcodeScanned(code);
+    }
+  }, [route.params?.scannedBarcode]);
+
   const changeQty = (line: CartLine, delta: number) => {
     setCart((prev) =>
       prev
@@ -222,7 +231,7 @@ export const PosHomeScreen: React.FC = () => {
         </View>
         <Pressable
           style={[styles.scanBtn, { backgroundColor: c.primary }]}
-          onPress={() => navigation.navigate('BarcodeScanner', { onScanned: handleBarcodeScanned })}
+          onPress={() => navigation.navigate('BarcodeScanner', { returnScreen: 'POS' })}
           accessibilityRole="button"
           accessibilityLabel="Open barcode scanner"
         >

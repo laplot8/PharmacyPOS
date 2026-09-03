@@ -47,8 +47,16 @@ export const BarcodeScannerScreen: React.FC = () => {
       if (!trimmed) return;
       if (lockRef.current) return;
       lockRef.current = true;
-      route.params?.onScanned?.(trimmed);
-      navigation.goBack();
+      if (route.params?.returnScreen) {
+        navigation.navigate({
+          name: route.params.returnScreen,
+          params: { scannedBarcode: trimmed },
+          merge: true,
+        } as any);
+      } else {
+        route.params?.onScanned?.(trimmed);
+        navigation.goBack();
+      }
     },
     [navigation, route.params],
   );

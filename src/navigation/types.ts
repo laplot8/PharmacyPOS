@@ -4,17 +4,15 @@ import { SaleDraft } from '../types';
 
 export type MainStackParamList = {
   Dashboard: undefined;
-  POS: undefined;
-  /** `onScanned` is a runtime callback (not serialized/persisted anywhere in this app — see
-   * BarcodeScannerScreen.tsx for why this is safe here), invoked with the decoded barcode string. */
-  BarcodeScanner: { medicineId?: string; onScanned?: (code: string) => void } | undefined;
+  POS: { scannedBarcode?: string } | undefined;
+  BarcodeScanner: { medicineId?: string; returnScreen?: keyof MainStackParamList; onScanned?: (code: string) => void } | undefined;
   Payment: { draft: SaleDraft };
   SaleConfirmation: { saleId: string };
   Receipt: { saleId: string };
 
   Medicines: undefined;
   MedicineDetail: { id: string };
-  MedicineForm: { id?: string };
+  MedicineForm: { id?: string; scannedBarcode?: string } | undefined;
   Catalog: undefined;
 
   Inventory: undefined;

@@ -76,6 +76,7 @@ const MedicineFormInner: React.FC<{
 }> = ({ editing, categories, brands, manufacturers }) => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
+  const route = useRoute<RouteProp<MainStackParamList, 'MedicineForm'>>();
   const toast = useToast();
 
   const genericRef = useRef<TextInputInstance>(null);
@@ -93,6 +94,13 @@ const MedicineFormInner: React.FC<{
   const [brandId, setBrandId] = useState(editing?.brandId ?? brands[0]?.id ?? '');
   const [manufacturerId, setManufacturerId] = useState(editing?.manufacturerId ?? manufacturers[0]?.id ?? '');
   const [barcode, setBarcode] = useState(editing?.barcode ?? '');
+
+  React.useEffect(() => {
+    if (route.params?.scannedBarcode) {
+      setBarcode(route.params.scannedBarcode.slice(0, 13));
+      navigation.setParams({ scannedBarcode: undefined });
+    }
+  }, [route.params?.scannedBarcode]);
   const [purchasePrice, setPurchasePrice] = useState(editing ? String(editing.purchasePrice) : '');
   const [salePrice, setSalePrice] = useState(editing ? String(editing.salePrice) : '');
   const [taxRate, setTaxRate] = useState(editing ? String(editing.taxRate) : '0');
@@ -242,7 +250,7 @@ const MedicineFormInner: React.FC<{
               variant="outline"
               fullWidth={false}
               style={styles.genBtn}
-              onPress={() => navigation.navigate('BarcodeScanner', { onScanned: (code) => setBarcode(code.slice(0, 13)) })}
+              onPress={() => navigation.navigate('BarcodeScanner', { returnScreen: 'MedicineForm' })}
             />
             <Button
               title="Generate"
