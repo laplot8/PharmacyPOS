@@ -81,7 +81,6 @@ async function sendEmailViaBrevo(to: string, name: string, subject: string, html
       htmlContent,
     });
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.error(`[email:error] Failed to send email to ${to}:`, error);
   }
 }

@@ -158,18 +158,22 @@ export const TeamMembersScreen: React.FC = () => {
             <Text style={styles.modalSub}>Send an email invitation to join this organization</Text>
 
             <Input label="Member Email" placeholder="colleague@pharmacy.com" value={inviteEmail} onChangeText={setInviteEmail} keyboardType="email-address" />
-            
-            <SelectField
-              label="Assigned Role"
-              value={inviteRole}
-              onSelect={(val) => setInviteRole(val)}
-              options={[
-                { label: 'Admin', value: 'admin' },
-                { label: 'Manager', value: 'manager' },
-                { label: 'Pharmacist', value: 'pharmacist' },
-                { label: 'Cashier', value: 'cashier' },
-              ]}
-            />
+
+            <View style={{ marginBottom: 12 }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', marginBottom: 8, marginLeft: 2 }}>Assigned Role</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {['admin', 'manager', 'pharmacist', 'cashier'].map((role) => (
+                  <Button
+                    key={role}
+                    title={role.toUpperCase()}
+                    variant={inviteRole === role ? 'primary' : 'outline'}
+                    onPress={() => setInviteRole(role)}
+                    style={{ minWidth: 70 }}
+                    fullWidth={false}
+                  />
+                ))}
+              </View>
+            </View>
 
             <View style={styles.modalActions}>
               <Button label="Cancel" variant="outline" onPress={() => setShowInviteModal(false)} style={styles.modalBtn} />

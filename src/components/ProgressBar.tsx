@@ -4,14 +4,16 @@ import { useAppTheme } from '../theme';
 
 interface ProgressBarProps {
   /** 0..1 */
-  value: number;
+  value?: number;
+  progress?: number;
   height?: number;
   color?: string;
 }
 
-export const ProgressBar: React.FC<ProgressBarProps> = ({ value, height = 6, color }) => {
+export const ProgressBar: React.FC<ProgressBarProps> = ({ value, progress, height = 6, color }) => {
   const { themeColors: c } = useAppTheme();
-  const clamped = Math.max(0, Math.min(1, value));
+  const val = progress ?? value ?? 0;
+  const clamped = Math.max(0, Math.min(1, val));
   const fillColor =
     color ?? (clamped > 0.5 ? c.primary : clamped > 0.25 ? c.warning : c.error);
   return (

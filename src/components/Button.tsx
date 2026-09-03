@@ -9,11 +9,13 @@ import {
   ViewStyle,
 } from 'react-native';
 import { useAppTheme } from '../theme';
+import { Icon, IconName } from './Icon';
 
 type Variant = 'primary' | 'outline' | 'ghost';
 
 interface ButtonProps {
-  title: string;
+  title?: string;
+  label?: string;
   onPress: () => void;
   variant?: Variant;
   loading?: boolean;
@@ -21,10 +23,13 @@ interface ButtonProps {
   fullWidth?: boolean;
   style?: ViewStyle;
   leftIcon?: React.ReactNode;
+  icon?: IconName;
+  size?: 'small' | 'medium' | 'large';
 }
 
 export const Button: React.FC<ButtonProps> = ({
   title,
+  label,
   onPress,
   variant = 'primary',
   loading = false,
@@ -32,7 +37,9 @@ export const Button: React.FC<ButtonProps> = ({
   fullWidth = true,
   style,
   leftIcon,
+  icon,
 }) => {
+  const displayTitle = label ?? title ?? '';
   const { themeColors: c } = useAppTheme();
   const isPrimary = variant === 'primary';
   const isOutline = variant === 'outline';
@@ -95,7 +102,8 @@ export const Button: React.FC<ButtonProps> = ({
           ) : (
             <>
               {leftIcon}
-              <Text style={[styles.label, { color: textColor }]}>{title}</Text>
+              {Boolean(icon) && <Icon name={icon as IconName} size={18} color={textColor} />}
+              <Text style={[styles.label, { color: textColor }]}>{displayTitle}</Text>
             </>
           )}
         </View>

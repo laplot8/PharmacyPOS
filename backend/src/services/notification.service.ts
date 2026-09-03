@@ -35,19 +35,17 @@ export async function pushNotification(params: {
 
   const prefField = PREFERENCE_FIELD_BY_TYPE[params.type];
 
-  let targetUserIds: string[] = [];
-  if (params.userId) {
-    targetUserIds = [String(params.userId)];
-  } else if (params.organizationId) {
-    const members = await OrganizationMember.find({
-      organizationId: params.organizationId,
-      status: 'active',
-      role: { $in: ['owner', 'admin', 'manager'] },
-    }).select('userId');
-    targetUserIds = members.map((m) => String(m.userId));
-  } else {
-    targetUserIds = (await User.find({ role: 'admin', isActive: true }).select('_id')).map((u) => String(u._id));
-  }
+  const targetUserIds = params.userId
+    ? [String(params.userId)]
+    : params.organizationId
+      ? (
+          await OrganizationMember.find({
+            organizationId: params.organizationId,
+            status: 'active',
+            role: { $in: ['owner', 'admin', 'manager'] },
+          }).select('userId')
+        ).map((m) => String(m.userId))
+      : (await User.find({ role: 'admin', isActive: true }).select('_id')).map((u) => String(u._id));
 
   if (targetUserIds.length === 0) return;
 

@@ -77,7 +77,9 @@ export type IconName =
   | 'verified'
   | 'assignment'
   | 'swap'
-  | 'trending';
+  | 'trending'
+  | 'briefcase'
+  | 'credit-card';
 
 const paths: Record<IconName, string> = {
   mail: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z',
@@ -205,6 +207,10 @@ const paths: Record<IconName, string> = {
     'M6.99 11L3 15l3.99 4v-3H14v-2H6.99v3zM21 9l-3.99-4v3H10v2h7.01V7L21 9z',
   trending:
     'M16 6l2.29 2.29-4.88 4.88-4-4L2 16.59 3.41 18l6-6 4 4 6.3-6.29L22 12V6h-6z',
+  briefcase:
+    'M20 6h-4V4c0-1.11-.89-2-2-2h-4c-1.11 0-2 .89-2 2v2H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-6 0h-4V4h4v2z',
+  'credit-card':
+    'M20 4H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V6c0-1.11-.89-2-2-2zm0 14H4v-6h16v6zm0-10H4V6h16v2z',
 };
 
 interface IconProps {

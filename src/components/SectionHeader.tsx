@@ -5,16 +5,23 @@ import { Icon } from './Icon';
 
 interface SectionHeaderProps {
   title: string;
+  subtitle?: string;
   actionLabel?: string;
   onAction?: () => void;
+  right?: React.ReactNode;
 }
 
-export const SectionHeader: React.FC<SectionHeaderProps> = ({ title, actionLabel, onAction }) => {
+export const SectionHeader: React.FC<SectionHeaderProps> = ({ title, subtitle, actionLabel, onAction, right }) => {
   const { themeColors: c } = useAppTheme();
   return (
     <View style={styles.row}>
-      <Text style={[styles.title, { color: c.text }]}>{title}</Text>
-      {actionLabel && onAction ? (
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.title, { color: c.text }]}>{title}</Text>
+        {Boolean(subtitle) && <Text style={{ fontSize: 13, color: c.textSecondary, marginTop: 2 }}>{subtitle}</Text>}
+      </View>
+      {right ? (
+        right
+      ) : actionLabel && onAction ? (
         <Pressable onPress={onAction} hitSlop={6} accessibilityRole="button">
           <View style={styles.actionRow}>
             <Text style={[styles.action, { color: c.primary }]}>{actionLabel}</Text>

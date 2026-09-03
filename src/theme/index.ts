@@ -46,6 +46,7 @@ export const theme = {
 };
 
 export type AppTheme = typeof theme;
+export const spacing = theme.spacing;
 export { colors, typography };
 export { ThemeProvider, useAppTheme } from './ThemeContext';
 export type { ThemeMode } from './ThemeContext';

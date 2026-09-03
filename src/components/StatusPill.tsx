@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from '../theme';
 
-export type PillStatus = 'success' | 'warning' | 'error' | 'info' | 'neutral';
+export type PillStatus = 'success' | 'warning' | 'error' | 'info' | 'neutral' | 'active' | 'inactive';
 
 interface StatusPillProps {
   status: PillStatus;
@@ -14,10 +14,12 @@ export const StatusPill: React.FC<StatusPillProps> = ({ status, label, withDot =
   const { themeColors: c } = useAppTheme();
   const map: Record<PillStatus, { bg: string; fg: string; dot: string }> = {
     success: { bg: c.successLight, fg: c.success, dot: c.success },
+    active: { bg: c.successLight, fg: c.success, dot: c.success },
     warning: { bg: c.warningLight, fg: c.warningText, dot: c.warning },
     error: { bg: c.errorLight, fg: c.error, dot: c.error },
     info: { bg: c.infoLight, fg: c.info, dot: c.info },
     neutral: { bg: c.surfaceAlt, fg: c.textSecondary, dot: c.textDisabled },
+    inactive: { bg: c.surfaceAlt, fg: c.textSecondary, dot: c.textDisabled },
   };
   const colors = map[status];
   return (

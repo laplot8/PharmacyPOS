@@ -31,11 +31,11 @@ async function main() {
   const app = createApp();
   const api = request(app);
 
-  let passed = 0;
+  let _passed = 0;
   let failed = 0;
   function check(label: string, cond: boolean, extra?: unknown) {
     if (cond) {
-      passed++;
+      _passed++;
       console.log(`  ok   ${label}`);
     } else {
       failed++;

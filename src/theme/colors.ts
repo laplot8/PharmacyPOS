@@ -40,6 +40,8 @@ export const colors = {
 
   white: '#FFFFFF',
   black: '#000000',
+  textMuted: '#64748B',
+  borderLight: '#E2E8F0',
 };
 
 export type ColorPalette = Record<keyof typeof colors, string>;
