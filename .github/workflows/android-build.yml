@@ -59,7 +59,7 @@ jobs:
           PATH_OUT=$(find app/build/outputs/apk/$BUILD_TYPE -name "*.apk" | head -n1)
           echo "path=$PATH_OUT" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pharmatech-pos-${{ github.event.inputs.build_type || 'release' }}-${{ github.sha }}
           path: android/${{ steps.apk.outputs.path }}
