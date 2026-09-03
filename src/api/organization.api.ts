@@ -1,5 +1,5 @@
 import { apiRequest } from './client';
-import { SaaSPlan, BillingCycle, SubscriptionStatus } from './billing.api';
+import { SaaSPlan, SubscriptionStatus } from './billing.api';
 
 export interface OrganizationInfo {
   _id: string;

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, FlatList } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
 import { colors, spacing, typography } from '../../theme';
-import { Icon, Button, SectionHeader, StatusPill, Card, Input } from '../../components';
+import { Button, SectionHeader, StatusPill, Card } from '../../components';
 import { getPlatformStats, listAllOrganizations, suspendOrganization, PlatformStatsInfo } from '../../api/superAdmin.api';
 import { formatMoney } from '../../utils/format';
 

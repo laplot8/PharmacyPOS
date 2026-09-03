@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
 import { colors, spacing, typography } from '../../theme';
-import { Icon, Button, SectionHeader, StatusPill, Card, ProgressBar } from '../../components';
+import { Button, SectionHeader, StatusPill, Card, ProgressBar } from '../../components';
 import { getSubscription, listPlans, changePlan, cancelSubscription, reactivateSubscription, SubscriptionInfo, PlanDefinition, SaaSPlan } from '../../api/billing.api';
 
 export const BillingSubscriptionScreen: React.FC = () => {

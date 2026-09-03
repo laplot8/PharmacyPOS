@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, Modal } from 'react-native';
+import { View, Text, StyleSheet, FlatList, ActivityIndicator, Alert, Modal } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MainStackParamList } from '../../navigation/types';
@@ -40,7 +40,7 @@ export const OrganizationSelectScreen: React.FC = () => {
   const handleSelect = async (org: OrganizationInfo) => {
     try {
       setSwitching(org._id);
-      const result = await switchOrganization(org._id);
+      await switchOrganization(org._id);
       setActiveOrganizationId(org._id);
       Alert.alert('Success', `Switched workspace to ${org.name}`);
       navigation.navigate('Dashboard');

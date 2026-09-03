@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, Alert, Modal } from 'react-native';
 import { colors, spacing, typography } from '../../theme';
-import { Icon, Button, Input, SectionHeader, StatusPill, Card, SelectField } from '../../components';
-import { listMembers, inviteMember, listInvitations, revokeInvitation, updateMemberRole, removeMember, OrganizationMemberInfo, InvitationInfo } from '../../api/organization.api';
+import { Button, Input, SectionHeader, StatusPill, Card } from '../../components';
+import { listMembers, inviteMember, listInvitations, revokeInvitation, removeMember, OrganizationMemberInfo, InvitationInfo } from '../../api/organization.api';
 
 export const TeamMembersScreen: React.FC = () => {
   const [members, setMembers] = useState<OrganizationMemberInfo[]>([]);
@@ -159,16 +159,16 @@ export const TeamMembersScreen: React.FC = () => {
 
             <Input label="Member Email" placeholder="colleague@pharmacy.com" value={inviteEmail} onChangeText={setInviteEmail} keyboardType="email-address" />
 
-            <View style={{ marginBottom: 12 }}>
-              <Text style={{ fontSize: 13, fontWeight: '600', marginBottom: 8, marginLeft: 2 }}>Assigned Role</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <View style={styles.roleContainer}>
+              <Text style={styles.roleLabel}>Assigned Role</Text>
+              <View style={styles.roleWrap}>
                 {['admin', 'manager', 'pharmacist', 'cashier'].map((role) => (
                   <Button
                     key={role}
                     title={role.toUpperCase()}
                     variant={inviteRole === role ? 'primary' : 'outline'}
                     onPress={() => setInviteRole(role)}
-                    style={{ minWidth: 70 }}
+                    style={styles.roleBtn}
                     fullWidth={false}
                   />
                 ))}
@@ -212,4 +212,8 @@ const styles = StyleSheet.create({
   modalSub: { ...typography.body2, color: colors.textMuted, marginBottom: spacing.md },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: spacing.lg, gap: spacing.sm },
   modalBtn: { minWidth: 120 },
+  roleContainer: { marginBottom: 12 },
+  roleLabel: { fontSize: 13, fontWeight: '600', marginBottom: 8, marginLeft: 2 },
+  roleWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  roleBtn: { minWidth: 70 },
 });

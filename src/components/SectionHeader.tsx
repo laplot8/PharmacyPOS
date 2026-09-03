@@ -15,9 +15,9 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({ title, subtitle, a
   const { themeColors: c } = useAppTheme();
   return (
     <View style={styles.row}>
-      <View style={{ flex: 1 }}>
+      <View style={styles.textContainer}>
         <Text style={[styles.title, { color: c.text }]}>{title}</Text>
-        {Boolean(subtitle) && <Text style={{ fontSize: 13, color: c.textSecondary, marginTop: 2 }}>{subtitle}</Text>}
+        {Boolean(subtitle) && <Text style={[styles.subtitle, { color: c.textSecondary }]}>{subtitle}</Text>}
       </View>
       {right ? (
         right
@@ -40,10 +40,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 12,
   },
+  textContainer: {
+    flex: 1,
+  },
   title: {
     fontSize: 16.5,
     fontWeight: '800',
     letterSpacing: -0.2,
+  },
+  subtitle: {
+    fontSize: 13,
+    marginTop: 2,
   },
   actionRow: {
     flexDirection: 'row',
