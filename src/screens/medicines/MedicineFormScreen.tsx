@@ -11,6 +11,7 @@ import { Chip } from '../../components/Chip';
 import { Checkbox } from '../../components/Checkbox';
 import { SelectField } from '../../components/SelectField';
 import { SelectModal } from '../../components/SelectModal';
+import { EmptyState } from '../../components/EmptyState';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
@@ -38,7 +39,7 @@ export const MedicineFormScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'MedicineForm'>>();
-  const { data, loading, error } = useApiOnce(() => loadFormData(route.params?.id), [route.params?.id]);
+  const { data, loading, error, reload } = useApiOnce(() => loadFormData(route.params?.id), [route.params?.id]);
 
   if (loading || !data) {
     return (
@@ -52,7 +53,7 @@ export const MedicineFormScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Medicine" onBack={() => navigation.goBack()} />
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load form" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }

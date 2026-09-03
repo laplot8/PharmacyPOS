@@ -56,7 +56,7 @@ export const MedicineDetailScreen: React.FC = () => {
   const [deleting, setDeleting] = useState(false);
   const isAdmin = user?.role === 'admin';
 
-  const { data, loading, error } = useApi(() => loadMedicineDetail(route.params.id), [route.params.id]);
+  const { data, loading, error, reload } = useApi(() => loadMedicineDetail(route.params.id), [route.params.id]);
 
   if (loading && !data) {
     return (
@@ -70,7 +70,13 @@ export const MedicineDetailScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Medicine" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'Medicine not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load medicine" : 'Medicine not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }
@@ -105,6 +111,7 @@ export const MedicineDetailScreen: React.FC = () => {
             <Pressable
               style={[styles.editBtn, { borderColor: c.border }]}
               onPress={() => navigation.navigate('MedicineForm', { id: medicine.id })}
+              hitSlop={4}
               accessibilityRole="button"
               accessibilityLabel="Edit medicine"
             >

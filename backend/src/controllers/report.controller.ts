@@ -1,22 +1,30 @@
 import { Request, Response } from 'express';
+import { Types } from 'mongoose';
 import { Sale, SaleReturn } from '../models/Sale';
 import { Purchase, PurchaseReturn } from '../models/Purchase';
 import { Batch } from '../models/Batch';
 import { Supplier } from '../models/Supplier';
 import { Customer } from '../models/Customer';
 import { asyncHandler } from '../utils/asyncHandler';
+import { AppError } from '../utils/AppError';
 
-function dateRange(req: Request): { from: Date; to: Date } {
+function dateRange(req: Request): { from: Date; to: Date; orgId: Types.ObjectId } {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { from, to } = req.query as Record<string, string>;
   const toDate = to ? new Date(to) : new Date();
   const fromDate = from ? new Date(from) : new Date(toDate.getTime() - 30 * 86_400_000);
-  return { from: fromDate, to: toDate };
+  if (Number.isNaN(toDate.getTime()) || Number.isNaN(fromDate.getTime())) {
+    throw new AppError('Invalid date range: "from"/"to" query params must be valid dates', 422);
+  }
+  return { from: fromDate, to: toDate, orgId: new Types.ObjectId(String(orgId)) };
 }
 
 export const salesReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const rows = await Sale.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
     {
       $group: {
         _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
@@ -32,9 +40,9 @@ export const salesReport = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const purchaseReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const rows = await Purchase.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: 'received' } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: 'received' } },
     {
       $group: {
         _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
@@ -49,11 +57,11 @@ export const purchaseReport = asyncHandler(async (req: Request, res: Response) =
 
 /** Gross profit = sale line revenue − batch purchase cost, per sale line, in the date window. */
 export const profitReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
-  const sales = await Sale.find({ createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } });
+  const { from, to, orgId } = dateRange(req);
+  const sales = await Sale.find({ organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } });
 
   const batchIds = [...new Set(sales.flatMap((s) => s.items.map((i) => String(i.batchId))))];
-  const batches = await Batch.find({ _id: { $in: batchIds } });
+  const batches = await Batch.find({ organizationId: orgId, _id: { $in: batchIds } });
   const costByBatch = new Map(batches.map((b) => [String(b._id), b.purchasePrice]));
 
   let revenue = 0;
@@ -68,9 +76,12 @@ export const profitReport = asyncHandler(async (req: Request, res: Response) => 
   res.json({ success: true, data: { revenue, cost, grossProfit: revenue - cost, marginPercent: revenue > 0 ? ((revenue - cost) / revenue) * 100 : 0 }, meta: { from, to } });
 });
 
-export const inventoryValuationReport = asyncHandler(async (_req: Request, res: Response) => {
+export const inventoryValuationReport = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const rows = await Batch.aggregate([
-    { $match: { status: 'active' } },
+    { $match: { organizationId: new Types.ObjectId(String(orgId)), status: 'active' } },
     {
       $group: {
         _id: null,
@@ -85,17 +96,23 @@ export const inventoryValuationReport = asyncHandler(async (_req: Request, res: 
 });
 
 export const expiryReport = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const days = Number((req.query.days as string) ?? 90);
   const cutoff = new Date(Date.now() + days * 86_400_000);
-  const rows = await Batch.find({ status: 'active', expiryDate: { $lte: cutoff } })
+  const rows = await Batch.find({ organizationId: orgId, status: 'active', expiryDate: { $lte: cutoff } })
     .populate('medicineId', 'name unit')
     .sort({ expiryDate: 1 });
   res.json({ success: true, data: rows, meta: { days } });
 });
 
-export const lowStockReport = asyncHandler(async (_req: Request, res: Response) => {
+export const lowStockReport = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const rows = await Batch.aggregate([
-    { $match: { status: 'active' } },
+    { $match: { organizationId: new Types.ObjectId(String(orgId)), status: 'active' } },
     { $group: { _id: '$medicineId', totalStock: { $sum: '$quantityAvailable' } } },
     { $lookup: { from: 'medicines', localField: '_id', foreignField: '_id', as: 'medicine' } },
     { $unwind: '$medicine' },
@@ -107,12 +124,12 @@ export const lowStockReport = asyncHandler(async (_req: Request, res: Response) 
 });
 
 export const supplierReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const purchases = await Purchase.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: 'received' } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: 'received' } },
     { $group: { _id: '$supplierId', totalPurchases: { $sum: 1 }, totalSpend: { $sum: '$grandTotal' } } },
   ]);
-  const suppliers = await Supplier.find({ _id: { $in: purchases.map((p) => p._id) } });
+  const suppliers = await Supplier.find({ organizationId: orgId, _id: { $in: purchases.map((p) => p._id) } });
   const supplierMap = new Map(suppliers.map((s) => [String(s._id), s]));
 
   const rows = purchases.map((p) => ({
@@ -127,14 +144,14 @@ export const supplierReport = asyncHandler(async (req: Request, res: Response) =
 });
 
 export const customerReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const rows = await Sale.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, customerId: { $exists: true }, status: { $ne: 'voided' } } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, customerId: { $exists: true }, status: { $ne: 'voided' } } },
     { $group: { _id: '$customerId', orders: { $sum: 1 }, totalSpent: { $sum: '$grandTotal' } } },
     { $sort: { totalSpent: -1 } },
     { $limit: 50 },
   ]);
-  const customers = await Customer.find({ _id: { $in: rows.map((r) => r._id) } });
+  const customers = await Customer.find({ organizationId: orgId, _id: { $in: rows.map((r) => r._id) } });
   const customerMap = new Map(customers.map((c) => [String(c._id), c.name]));
 
   res.json({
@@ -145,9 +162,9 @@ export const customerReport = asyncHandler(async (req: Request, res: Response) =
 });
 
 export const paymentReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const rows = await Sale.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
     { $unwind: '$payments' },
     { $group: { _id: '$payments.method', total: { $sum: '$payments.amount' }, count: { $sum: 1 } } },
     { $sort: { total: -1 } },
@@ -156,14 +173,14 @@ export const paymentReport = asyncHandler(async (req: Request, res: Response) =>
 });
 
 export const returnReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const [saleReturns, purchaseReturns] = await Promise.all([
     SaleReturn.aggregate([
-      { $match: { createdAt: { $gte: from, $lte: to } } },
+      { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to } } },
       { $group: { _id: null, count: { $sum: 1 }, totalRefund: { $sum: '$totalRefund' } } },
     ]),
     PurchaseReturn.aggregate([
-      { $match: { createdAt: { $gte: from, $lte: to } } },
+      { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to } } },
       { $group: { _id: null, count: { $sum: 1 }, totalRefund: { $sum: '$totalRefund' } } },
     ]),
   ]);
@@ -178,9 +195,9 @@ export const returnReport = asyncHandler(async (req: Request, res: Response) => 
 });
 
 export const taxReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const rows = await Sale.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
     { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } }, taxCollected: { $sum: '$taxTotal' }, taxableSales: { $sum: '$grandTotal' } } },
     { $sort: { _id: 1 } },
   ]);
@@ -188,9 +205,9 @@ export const taxReport = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const cashierPerformanceReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const rows = await Sale.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
     { $group: { _id: '$cashierId', orders: { $sum: 1 }, revenue: { $sum: '$grandTotal' }, itemsSold: { $sum: { $sum: '$items.quantity' } } } },
     { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'user' } },
     { $unwind: '$user' },
@@ -201,11 +218,11 @@ export const cashierPerformanceReport = asyncHandler(async (req: Request, res: R
 });
 
 export const topSellingReport = asyncHandler(async (req: Request, res: Response) => {
-  const { from, to } = dateRange(req);
+  const { from, to, orgId } = dateRange(req);
   const limit = Math.min(50, Number((req.query.limit as string) ?? 10));
 
   const rows = await Sale.aggregate([
-    { $match: { createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
+    { $match: { organizationId: orgId, createdAt: { $gte: from, $lte: to }, status: { $ne: 'voided' } } },
     { $unwind: '$items' },
     { $group: { _id: '$items.medicineId', name: { $first: '$items.name' }, quantitySold: { $sum: '$items.quantity' }, revenue: { $sum: '$items.lineTotal' } } },
     { $sort: { quantitySold: -1 } },

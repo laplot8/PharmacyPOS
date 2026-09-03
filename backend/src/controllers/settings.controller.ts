@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { PharmacySettings, UserPreferences } from '../models/Settings';
 import { asyncHandler } from '../utils/asyncHandler';
+import { AppError } from '../utils/AppError';
 import { writeAudit } from '../models/AuditLog';
 
 export const updatePharmacySettingsSchema = z.object({
@@ -31,22 +32,28 @@ export const updatePreferencesSchema = z.object({
   pushEnabled: z.boolean().optional(),
 });
 
-async function getOrCreateSettings() {
-  let doc = await PharmacySettings.findOne();
-  if (!doc) doc = await PharmacySettings.create({});
+async function getOrCreateSettings(orgId: any) {
+  let doc = await PharmacySettings.findOne({ organizationId: orgId });
+  if (!doc) doc = await PharmacySettings.create({ organizationId: orgId });
   return doc;
 }
 
-export const getPharmacySettings = asyncHandler(async (_req: Request, res: Response) => {
-  const doc = await getOrCreateSettings();
+export const getPharmacySettings = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const doc = await getOrCreateSettings(orgId);
   res.json({ success: true, data: doc });
 });
 
 export const updatePharmacySettings = asyncHandler(async (req: Request, res: Response) => {
-  const doc = await getOrCreateSettings();
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const doc = await getOrCreateSettings(orgId);
   Object.assign(doc, req.body as z.infer<typeof updatePharmacySettingsSchema>);
   await doc.save();
-  await writeAudit({ userId: req.user!.id as any, action: 'settings.update', entityType: 'PharmacySettings' });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'settings.update', entityType: 'PharmacySettings' });
   res.json({ success: true, data: doc });
 });
 

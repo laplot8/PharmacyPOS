@@ -51,7 +51,13 @@ export const CustomerProfileScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Customer" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'Customer not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load customer" : 'Customer not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }
@@ -69,6 +75,7 @@ export const CustomerProfileScreen: React.FC = () => {
           <Pressable
             style={[styles.editBtn, { borderColor: c.border }]}
             onPress={() => setEditOpen(true)}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel="Edit customer"
           >

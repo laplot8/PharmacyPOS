@@ -76,7 +76,7 @@ export const SaleConfirmationScreen: React.FC = () => {
           {sale.payments.some((p) => (p.change ?? 0) > 0) ? (
             <View style={[styles.row, styles.lastRow]}>
               <Text style={[styles.label, { color: c.textSecondary }]}>Change Returned</Text>
-              <Text style={[styles.value, { color: c.warning }]}>
+              <Text style={[styles.value, { color: c.warningText }]}>
                 {formatMoney(sale.payments.reduce((s, p) => s + (p.change ?? 0), 0))}
               </Text>
             </View>

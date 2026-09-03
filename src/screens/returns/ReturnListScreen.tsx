@@ -9,6 +9,7 @@ import { StatusPill } from '../../components/StatusPill';
 import { SegmentedTabs } from '../../components/SegmentedTabs';
 import { FAB } from '../../components/FAB';
 import { AppModal } from '../../components/AppModal';
+import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { useAuth } from '../../auth/AuthContext';
@@ -75,7 +76,7 @@ export const ReturnListScreen: React.FC = () => {
   const [newOpen, setNewOpen] = useState(false);
   const isAdmin = user?.role === 'admin';
 
-  const { data, loading } = useApi(loadReturns);
+  const { data, loading, error, reload } = useApi(loadReturns);
   const rows = tab === 'sale' ? data?.saleRows ?? [] : data?.purchaseRows ?? [];
 
   if (loading && !data) {
@@ -104,33 +105,43 @@ export const ReturnListScreen: React.FC = () => {
         />
       </View>
 
-      <FlatList
-        data={rows}
-        keyExtractor={(r) => r.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: r }) => (
-          <Card style={styles.row}>
-            <View style={[styles.rowIcon, { backgroundColor: r.kind === 'sale' ? c.primaryLight : c.warningLight }]}>
-              <Icon name={r.kind === 'sale' ? 'receipt' : 'truck'} size={17} color={r.kind === 'sale' ? c.primary : c.warningText} />
-            </View>
-            <View style={styles.rowTexts}>
-              <View style={styles.titleRow}>
-                <Text style={[styles.rowTitle, { color: c.text }]}>{r.title}</Text>
-                <StatusPill status={TONE[r.status]} label={r.status} />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load returns"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(r) => r.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: r }) => (
+            <Card style={styles.row}>
+              <View style={[styles.rowIcon, { backgroundColor: r.kind === 'sale' ? c.primaryLight : c.warningLight }]}>
+                <Icon name={r.kind === 'sale' ? 'receipt' : 'truck'} size={17} color={r.kind === 'sale' ? c.primary : c.warningText} />
               </View>
-              <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                {r.ref} · {r.units} units · {formatMoney(r.amount)}
-              </Text>
-              <Text style={[styles.rowMeta, { color: c.textDisabled }]} numberOfLines={1}>
-                {timeAgo(r.at)} · by {r.by} · {r.reason}
-              </Text>
-            </View>
-          </Card>
-        )}
-        ListEmptyComponent={
-          <Text style={[styles.empty, { color: c.textSecondary }]}>No returns recorded in this category.</Text>
-        }
-      />
+              <View style={styles.rowTexts}>
+                <View style={styles.titleRow}>
+                  <Text style={[styles.rowTitle, { color: c.text }]}>{r.title}</Text>
+                  <StatusPill status={TONE[r.status]} label={r.status} />
+                </View>
+                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                  {r.ref} · {r.units} units · {formatMoney(r.amount)}
+                </Text>
+                <Text style={[styles.rowMeta, { color: c.textDisabled }]} numberOfLines={1}>
+                  {timeAgo(r.at)} · by {r.by} · {r.reason}
+                </Text>
+              </View>
+            </Card>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="undo" title="No returns found" message="No returns recorded in this category." />
+          }
+        />
+      )}
 
       {isAdmin ? (
         <FAB icon="undo" label="New Return" onPress={() => setNewOpen(true)} />

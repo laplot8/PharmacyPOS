@@ -28,11 +28,14 @@ export const createPurchaseSchema = z.object({
   receiveNow: z.boolean().default(false),
 });
 
-async function resolveItems(items: z.infer<typeof createPurchaseSchema>['items']) {
+async function resolveItems(items: z.infer<typeof createPurchaseSchema>['items'], orgId: any) {
   const resolved = [];
   for (const item of items) {
-    const medicine = await Medicine.findById(item.medicineId);
+    const medicine = await Medicine.findOne({ _id: item.medicineId, organizationId: orgId });
     if (!medicine) throw new AppError(`Medicine ${item.medicineId} not found`, 404);
+    if (item.discount > item.purchasePrice * item.quantity) {
+      throw new AppError(`Discount for ${medicine.name} cannot exceed the line total`, 400);
+    }
     const lineTotal = item.purchasePrice * item.quantity - item.discount;
     resolved.push({ ...item, lineTotal });
   }
@@ -40,19 +43,23 @@ async function resolveItems(items: z.infer<typeof createPurchaseSchema>['items']
 }
 
 export const createPurchase = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const body = req.body as z.infer<typeof createPurchaseSchema>;
-  const supplier = await Supplier.findById(body.supplierId);
+  const supplier = await Supplier.findOne({ _id: body.supplierId, organizationId: orgId });
   if (!supplier) throw new AppError('Supplier not found', 404);
 
-  const items = await resolveItems(body.items);
+  const items = await resolveItems(body.items, orgId);
   const subtotal = items.reduce((s, i) => s + i.purchasePrice * i.quantity, 0);
   const discountTotal = items.reduce((s, i) => s + i.discount, 0);
   const grandTotal = subtotal - discountTotal;
 
-  const settings = await PharmacySettings.findOne();
-  const poNumber = await nextFormattedNumber('purchase', settings?.poPrefix ?? 'PO-');
+  const settings = await PharmacySettings.findOne({ organizationId: orgId });
+  const poNumber = await nextFormattedNumber('purchase', settings?.poPrefix ?? 'PO-', orgId);
 
   const purchase = await Purchase.create({
+    organizationId: orgId,
     poNumber,
     supplierId: body.supplierId,
     items,
@@ -65,19 +72,28 @@ export const createPurchase = asyncHandler(async (req: Request, res: Response) =
   });
 
   if (body.receiveNow) {
-    await receivePurchaseInternal(purchase, req.user!.id);
+    await receivePurchaseInternal(purchase, req.user!.id, orgId);
   }
 
-  await writeAudit({ userId: req.user!.id as any, action: 'purchase.create', entityType: 'Purchase', entityId: String(purchase._id), details: { poNumber } });
+  await writeAudit({
+    organizationId: orgId,
+    userId: req.user!.id as any,
+    action: 'purchase.create',
+    entityType: 'Purchase',
+    entityId: String(purchase._id),
+    details: { poNumber },
+    ip: req.ip,
+  });
+
   res.status(201).json({ success: true, data: purchase });
 });
 
-/** Creates batches for every line + increments supplier outstanding balance. Idempotent guard: only runs from 'draft'. */
-async function receivePurchaseInternal(purchase: InstanceType<typeof Purchase>, userId: string) {
+async function receivePurchaseInternal(purchase: InstanceType<typeof Purchase>, userId: string, orgId: any) {
   if (purchase.status !== 'draft') throw new AppError(`Purchase is already ${purchase.status}`, 400);
 
   for (const item of purchase.items) {
     const batch = await createBatch({
+      organizationId: orgId,
       medicineId: item.medicineId,
       batchNumber: item.batchNumber,
       quantity: item.quantity,
@@ -97,35 +113,44 @@ async function receivePurchaseInternal(purchase: InstanceType<typeof Purchase>, 
   purchase.receivedAt = new Date();
   await purchase.save();
 
-  await Supplier.findByIdAndUpdate(purchase.supplierId, { $inc: { outstandingBalance: purchase.grandTotal } });
+  await Supplier.findOneAndUpdate({ _id: purchase.supplierId, organizationId: orgId }, { $inc: { outstandingBalance: purchase.grandTotal } });
 }
 
 export const receivePurchase = asyncHandler(async (req: Request, res: Response) => {
-  const purchase = await Purchase.findById(req.params.id);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const purchase = await Purchase.findOne({ _id: req.params.id, organizationId: orgId });
   if (!purchase) throw new AppError('Purchase not found', 404);
 
-  await receivePurchaseInternal(purchase, req.user!.id);
-  await writeAudit({ userId: req.user!.id as any, action: 'purchase.receive', entityType: 'Purchase', entityId: String(purchase._id) });
+  await receivePurchaseInternal(purchase, req.user!.id, orgId);
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'purchase.receive', entityType: 'Purchase', entityId: String(purchase._id) });
 
   res.json({ success: true, data: purchase });
 });
 
 export const cancelPurchase = asyncHandler(async (req: Request, res: Response) => {
-  const purchase = await Purchase.findById(req.params.id);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const purchase = await Purchase.findOne({ _id: req.params.id, organizationId: orgId });
   if (!purchase) throw new AppError('Purchase not found', 404);
   if (purchase.status === 'received') throw new AppError('Cannot cancel a purchase that has already been received', 400);
 
   purchase.status = 'cancelled';
   purchase.cancelledAt = new Date();
   await purchase.save();
-  await writeAudit({ userId: req.user!.id as any, action: 'purchase.cancel', entityType: 'Purchase', entityId: String(purchase._id) });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'purchase.cancel', entityType: 'Purchase', entityId: String(purchase._id) });
 
   res.json({ success: true, data: purchase });
 });
 
 export const listPurchases = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { supplierId, status, page = '1', limit = '20' } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (supplierId) filter.supplierId = supplierId;
   if (status) filter.status = status;
 
@@ -144,7 +169,10 @@ export const listPurchases = asyncHandler(async (req: Request, res: Response) =>
 });
 
 export const getPurchase = asyncHandler(async (req: Request, res: Response) => {
-  const purchase = await Purchase.findById(req.params.id).populate('supplierId', 'name').populate('items.medicineId', 'name unit');
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const purchase = await Purchase.findOne({ _id: req.params.id, organizationId: orgId }).populate('supplierId', 'name').populate('items.medicineId', 'name unit');
   if (!purchase) throw new AppError('Purchase not found', 404);
   res.json({ success: true, data: purchase });
 });
@@ -162,26 +190,68 @@ export const createPurchaseReturnSchema = z.object({
 });
 
 export const createPurchaseReturn = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const body = req.body as z.infer<typeof createPurchaseReturnSchema>;
-  const purchase = await Purchase.findById(body.purchaseId);
+  const purchase = await Purchase.findOne({ _id: body.purchaseId, organizationId: orgId });
   if (!purchase) throw new AppError('Purchase not found', 404);
   if (purchase.status !== 'received') throw new AppError('Only a received purchase can be returned', 400);
 
-  const items = [];
-  let totalRefund = 0;
-  for (const line of body.items) {
-    const purchaseLine = purchase.items.find((i) => String(i.medicineId) === line.medicineId && String(i.batchId) === line.batchId);
-    if (!purchaseLine) throw new AppError('Return item was not part of the original purchase', 400);
-
-    await moveStock({ batchId: line.batchId, type: 'purchase_return_out', quantity: line.quantity, userId: req.user!.id, reference: purchase.poNumber });
-
-    const refundAmount = purchaseLine.purchasePrice * line.quantity;
-    totalRefund += refundAmount;
-    items.push({ ...line, purchasePrice: purchaseLine.purchasePrice, refundAmount });
+  const priorReturns = await PurchaseReturn.find({ purchaseId: purchase._id, organizationId: orgId });
+  const alreadyReturned = new Map<string, number>();
+  for (const pr of priorReturns) {
+    for (const item of pr.items) {
+      const key = `${item.medicineId}:${item.batchId}`;
+      alreadyReturned.set(key, (alreadyReturned.get(key) ?? 0) + item.quantity);
+    }
   }
 
-  const returnNo = await nextFormattedNumber('purchase_return', 'PR-');
+  const items = [];
+  let totalRefund = 0;
+  const movedItems: { batchId: string; quantity: number }[] = [];
+  try {
+    for (const line of body.items) {
+      const key = `${line.medicineId}:${line.batchId}`;
+      const purchaseLine = purchase.items.find((i) => String(i.medicineId) === line.medicineId && String(i.batchId) === line.batchId);
+      if (!purchaseLine) throw new AppError('Return item was not part of the original purchase', 400);
+
+      const remaining = purchaseLine.quantity - (alreadyReturned.get(key) ?? 0);
+      if (line.quantity > remaining) throw new AppError(`Cannot return more than remaining (${remaining}) for this item`, 400);
+      alreadyReturned.set(key, (alreadyReturned.get(key) ?? 0) + line.quantity);
+
+      await moveStock({
+        organizationId: orgId,
+        batchId: line.batchId,
+        type: 'purchase_return_out',
+        quantity: line.quantity,
+        userId: req.user!.id,
+        reference: purchase.poNumber,
+      });
+      movedItems.push({ batchId: line.batchId, quantity: line.quantity });
+
+      const refundAmount = purchaseLine.purchasePrice * line.quantity;
+      totalRefund += refundAmount;
+      items.push({ ...line, purchasePrice: purchaseLine.purchasePrice, refundAmount });
+    }
+  } catch (err) {
+    for (const moved of movedItems) {
+      await moveStock({
+        organizationId: orgId,
+        batchId: moved.batchId,
+        type: 'adjustment_in',
+        quantity: moved.quantity,
+        userId: req.user!.id,
+        reference: `${purchase.poNumber}-ROLLBACK`,
+        reason: 'Purchase return failed',
+      }).catch(() => null);
+    }
+    throw err;
+  }
+
+  const returnNo = await nextFormattedNumber('purchase_return', 'PR-', orgId);
   const purchaseReturn = await PurchaseReturn.create({
+    organizationId: orgId,
     returnNo,
     purchaseId: purchase._id,
     supplierId: purchase.supplierId,
@@ -191,15 +261,18 @@ export const createPurchaseReturn = asyncHandler(async (req: Request, res: Respo
     processedBy: req.user!.id,
   });
 
-  await Supplier.findByIdAndUpdate(purchase.supplierId, { $inc: { outstandingBalance: -totalRefund } });
-  await writeAudit({ userId: req.user!.id as any, action: 'purchase.return', entityType: 'PurchaseReturn', entityId: String(purchaseReturn._id) });
+  await Supplier.findOneAndUpdate({ _id: purchase.supplierId, organizationId: orgId }, { $inc: { outstandingBalance: -totalRefund } });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'purchase.return', entityType: 'PurchaseReturn', entityId: String(purchaseReturn._id) });
 
   res.status(201).json({ success: true, data: purchaseReturn });
 });
 
 export const listPurchaseReturns = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { purchaseId } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (purchaseId) filter.purchaseId = purchaseId;
   const items = await PurchaseReturn.find(filter).populate('processedBy', 'name').sort({ createdAt: -1 });
   res.json({ success: true, data: items });

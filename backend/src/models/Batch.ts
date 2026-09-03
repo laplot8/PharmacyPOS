@@ -1,6 +1,7 @@
 import { Schema, model, Types } from 'mongoose';
 
 export interface BatchDoc {
+  organizationId: Types.ObjectId;
   medicineId: Types.ObjectId;
   batchNumber: string;
   purchaseId?: Types.ObjectId;
@@ -18,6 +19,7 @@ export interface BatchDoc {
 
 const batchSchema = new Schema<BatchDoc>(
   {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
     medicineId: { type: Schema.Types.ObjectId, ref: 'Medicine', required: true, index: true },
     batchNumber: { type: String, required: true, trim: true },
     purchaseId: { type: Schema.Types.ObjectId, ref: 'Purchase' },
@@ -35,6 +37,7 @@ const batchSchema = new Schema<BatchDoc>(
   { timestamps: true },
 );
 
-batchSchema.index({ medicineId: 1, expiryDate: 1 }); // powers FEFO lookups
+batchSchema.index({ organizationId: 1, medicineId: 1, expiryDate: 1 }); // powers FEFO lookups
+batchSchema.index({ organizationId: 1, batchNumber: 1, medicineId: 1 });
 
 export const Batch = model<BatchDoc>('Batch', batchSchema);

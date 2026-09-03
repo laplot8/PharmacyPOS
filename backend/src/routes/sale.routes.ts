@@ -14,6 +14,12 @@ router.get('/:id/receipt', requirePermission('sales.view'), ctrl.getSaleReceipt)
 router.post('/', requirePermission('pos.sell'), idempotent('sales.create'), validateBody(ctrl.createSaleSchema), ctrl.createSale);
 
 router.get('/returns/list', requirePermission('sales.view'), ctrl.listSaleReturns);
-router.post('/returns', requirePermission('sales.return'), validateBody(ctrl.createSaleReturnSchema), ctrl.createSaleReturn);
+router.post(
+  '/returns',
+  requirePermission('sales.return'),
+  idempotent('sales.return'),
+  validateBody(ctrl.createSaleReturnSchema),
+  ctrl.createSaleReturn,
+);
 
 export default router;

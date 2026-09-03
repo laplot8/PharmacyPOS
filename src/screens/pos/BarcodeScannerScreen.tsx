@@ -94,6 +94,7 @@ export const BarcodeScannerScreen: React.FC = () => {
         <Pressable
           style={[styles.closeBtn, { top: insets.top + 14 }]}
           onPress={() => navigation.goBack()}
+          hitSlop={4}
           accessibilityRole="button"
           accessibilityLabel="Close scanner"
         >
@@ -129,6 +130,7 @@ export const BarcodeScannerScreen: React.FC = () => {
               onPress={() => submitCode(manualCode)}
               disabled={!manualCode.trim()}
               style={manualCode.trim() ? styles.manualSubmit : [styles.manualSubmit, styles.manualSubmitDisabled]}
+              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Submit barcode"
             >

@@ -10,11 +10,13 @@ import { Button } from '../../components/Button';
 import { Chip } from '../../components/Chip';
 import { SectionHeader } from '../../components/SectionHeader';
 import { ToggleRow } from '../../components/ToggleRow';
+import { EmptyState } from '../../components/EmptyState';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
 import { useApiOnce } from '../../api/hooks';
 import { getPharmacySettings, updatePharmacySettings, PharmacySettingsFull } from '../../api/settings.api';
+import { setCurrencySymbol } from '../../utils/format';
 
 type Nav = NativeStackNavigationProp<MainStackParamList>;
 
@@ -28,7 +30,7 @@ const CURRENCIES = [
 export const CurrencyTaxScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const { data: settings, loading, error } = useApiOnce(getPharmacySettings);
+  const { data: settings, loading, error, reload } = useApiOnce(getPharmacySettings);
 
   if (loading || !settings) {
     return (
@@ -42,7 +44,7 @@ export const CurrencyTaxScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Currency & Tax" onBack={() => navigation.goBack()} />
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load settings" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }
@@ -66,12 +68,16 @@ const CurrencyTaxForm: React.FC<{ initial: PharmacySettingsFull }> = ({ initial 
     setSaving(true);
     try {
       const currencyMeta = CURRENCIES.find((cur) => cur.key === currency);
+      const symbol = currencyMeta?.symbol ?? initial.currencySymbol;
       await updatePharmacySettings({
         currency,
-        currencySymbol: currencyMeta?.symbol ?? initial.currencySymbol,
+        currencySymbol: symbol,
         taxPercent: Number(taxPercent) || 0,
         taxInclusive,
       });
+      // Apply immediately so every already-mounted screen (POS, receipts, reports) shows the new
+      // symbol on its next render — not just after the next app restart/re-login.
+      setCurrencySymbol(symbol);
       toast.show('Currency & tax settings saved');
       navigation.goBack();
     } catch (e) {

@@ -1,11 +1,24 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { env } from '../config/env';
 import { requireAuth } from '../middleware/auth.middleware';
 import { requirePermission } from '../middleware/rbac.middleware';
 import { csvExportable } from '../middleware/csvExport.middleware';
 import * as ctrl from '../controllers/report.controller';
 
 const router = Router();
-router.use(requireAuth(), requirePermission('reports.view'));
+
+// Several of these run aggregation pipelines over the full Sale/Purchase/Batch collections —
+// abuse-prone for resource exhaustion even though every caller is already authenticated + permitted.
+const reportLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: env.reportRateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many report requests. Please try again later.' },
+});
+
+router.use(requireAuth(), requirePermission('reports.view'), reportLimiter);
 
 // `?format=csv` on any of these downloads the report as a CSV file instead of JSON.
 router.get('/sales', csvExportable('sales-report'), ctrl.salesReport);

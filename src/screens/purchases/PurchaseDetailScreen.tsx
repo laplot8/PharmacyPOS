@@ -9,6 +9,7 @@ import { DataRow } from '../../components/DataRow';
 import { StatusPill } from '../../components/StatusPill';
 import { SectionHeader } from '../../components/SectionHeader';
 import { Button } from '../../components/Button';
+import { AppModal } from '../../components/AppModal';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
 import { formatDateTime, formatMoney } from '../../utils/format';
@@ -39,6 +40,7 @@ export const PurchaseDetailScreen: React.FC = () => {
   const route = useRoute<RouteProp<MainStackParamList, 'PurchaseDetail'>>();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const { data, loading, error, reload } = useApi(() => loadPurchaseDetail(route.params.id), [route.params.id]);
 
@@ -54,7 +56,13 @@ export const PurchaseDetailScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Purchase" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'Purchase order not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load purchase order" : 'Purchase order not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }
@@ -80,6 +88,7 @@ export const PurchaseDetailScreen: React.FC = () => {
     setBusy(true);
     try {
       await cancelPurchase(purchase.id);
+      setCancelOpen(false);
       toast.show('Purchase order cancelled');
       navigation.goBack();
     } catch (e) {
@@ -152,11 +161,23 @@ export const PurchaseDetailScreen: React.FC = () => {
               />
             ) : null}
             {canCancel ? (
-              <Button title="Cancel Order" variant="ghost" onPress={handleCancel} disabled={busy} />
+              <Button title="Cancel Order" variant="ghost" onPress={() => setCancelOpen(true)} disabled={busy} />
             ) : null}
           </View>
         ) : null}
       </ScrollView>
+
+      <AppModal visible={cancelOpen} onClose={() => setCancelOpen(false)}>
+        <Text style={[styles.modalTitle, { color: c.text }]}>Cancel Purchase Order?</Text>
+        <Text style={[styles.modalMessage, { color: c.textSecondary }]}>
+          {purchase.poNo} will be marked cancelled and can no longer be received. This action is
+          logged in the audit trail.
+        </Text>
+        <View style={styles.modalActions}>
+          <Button title="Cancel Order" onPress={handleCancel} loading={busy} />
+          <Button title="Keep Order" variant="ghost" onPress={() => setCancelOpen(false)} disabled={busy} />
+        </View>
+      </AppModal>
     </View>
   );
 };
@@ -211,5 +232,19 @@ const styles = StyleSheet.create({
   },
   actions: {
     gap: 10,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  modalMessage: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    marginTop: 6,
+    marginBottom: 18,
+  },
+  modalActions: {
+    gap: 8,
   },
 });

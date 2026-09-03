@@ -29,8 +29,11 @@ export const disposeSchema = z.object({
 });
 
 export const listBatches = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { medicineId, status, page = '1', limit = '20' } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (medicineId) filter.medicineId = medicineId;
   if (status) filter.status = status;
 
@@ -50,44 +53,60 @@ export const listBatches = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const getBatch = asyncHandler(async (req: Request, res: Response) => {
-  const batch = await Batch.findById(req.params.id).populate('medicineId', 'name unit');
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const batch = await Batch.findOne({ _id: req.params.id, organizationId: orgId }).populate('medicineId', 'name unit');
   if (!batch) throw new AppError('Batch not found', 404);
   res.json({ success: true, data: batch });
 });
 
 export const getBatchTransactions = asyncHandler(async (req: Request, res: Response) => {
-  const txs = await InventoryTransaction.find({ batchId: req.params.id }).sort({ createdAt: -1 });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const txs = await InventoryTransaction.find({ batchId: req.params.id, organizationId: orgId }).sort({ createdAt: -1 });
   res.json({ success: true, data: txs });
 });
 
 /** Manual stock receipt (not tied to a Purchase Order) — e.g. opening stock entry. */
 export const receiveBatch = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const body = req.body as z.infer<typeof createBatchSchema>;
-  const medicine = await Medicine.findById(body.medicineId);
+  const medicine = await Medicine.findOne({ _id: body.medicineId, organizationId: orgId });
   if (!medicine) throw new AppError('Medicine not found', 404);
 
-  const batch = await createBatch({ ...body, userId: req.user!.id, reference: 'manual-receipt' });
+  const batch = await createBatch({ ...body, organizationId: orgId, userId: req.user!.id, reference: 'manual-receipt' });
   res.status(201).json({ success: true, data: batch });
 });
 
 export const adjustStock = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { direction, quantity, reason } = req.body as z.infer<typeof adjustStockSchema>;
   await moveStock({
+    organizationId: orgId,
     batchId: req.params.id,
     type: direction === 'in' ? 'adjustment_in' : 'adjustment_out',
     quantity,
     userId: req.user!.id,
     reason,
   });
-  const batch = await Batch.findById(req.params.id);
+  const batch = await Batch.findOne({ _id: req.params.id, organizationId: orgId });
   res.json({ success: true, data: batch });
 });
 
 export const disposeBatch = asyncHandler(async (req: Request, res: Response) => {
-  const { quantity, reason } = req.body as z.infer<typeof disposeSchema>;
-  await moveStock({ batchId: req.params.id, type: 'disposal_out', quantity, userId: req.user!.id, reason });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
 
-  const batch = await Batch.findById(req.params.id);
+  const { quantity, reason } = req.body as z.infer<typeof disposeSchema>;
+  await moveStock({ organizationId: orgId, batchId: req.params.id, type: 'disposal_out', quantity, userId: req.user!.id, reason });
+
+  const batch = await Batch.findOne({ _id: req.params.id, organizationId: orgId });
   if (batch && batch.quantityAvailable === 0) {
     batch.status = 'disposed';
     batch.disposedAt = new Date();

@@ -9,6 +9,7 @@ import { Icon, IconName } from '../../components/Icon';
 import { SectionHeader } from '../../components/SectionHeader';
 import { Avatar } from '../../components/Avatar';
 import { StatusPill } from '../../components/StatusPill';
+import { EmptyState } from '../../components/EmptyState';
 import { LineChart } from '../../components/charts/LineChart';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
@@ -108,7 +109,7 @@ export const DashboardScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const isAdmin = user?.role === 'admin';
 
-  const { data, loading, error } = useApi(() => loadDashboard(user!.id, isAdmin), [user?.id, isAdmin]);
+  const { data, loading, error, reload } = useApi(() => loadDashboard(user!.id, isAdmin), [user?.id, isAdmin]);
 
   if (loading && !data) {
     return (
@@ -122,9 +123,13 @@ export const DashboardScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Dashboard" />
-        <View style={[styles.flex, styles.center]}>
-          <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
-        </View>
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load dashboard"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
       </View>
     );
   }
@@ -235,7 +240,7 @@ export const DashboardScreen: React.FC = () => {
                   <Pressable key={m.medicineId} onPress={() => navigation.navigate('LowStock')} accessibilityRole="button">
                     <View style={styles.alertRow}>
                       <View style={[styles.alertIcon, { backgroundColor: c.warningLight }]}>
-                        <Icon name="alert" size={16} color={c.warning} />
+                        <Icon name="alert" size={16} color={c.warningText} />
                       </View>
                       <Text style={[styles.alertText, { color: c.text }]} numberOfLines={1}>
                         {m.name} — {m.currentStock} left (min {m.lowStockThreshold})

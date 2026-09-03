@@ -39,7 +39,7 @@ export const PurchaseListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<'all' | PurchaseStatus>('all');
 
-  const { data, loading } = useApi(loadPurchases);
+  const { data, loading, error, reload } = useApi(loadPurchases);
   const purchases = data?.purchases ?? [];
 
   const rows = useMemo(() => {
@@ -88,30 +88,40 @@ export const PurchaseListScreen: React.FC = () => {
         </View>
       </View>
 
-      <FlatList
-        data={rows}
-        keyExtractor={(p) => p.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: p }) => (
-          <Pressable onPress={() => navigation.navigate('PurchaseDetail', { id: p.id })} accessibilityRole="button">
-            <Card style={styles.row}>
-              <View style={styles.rowTexts}>
-                <View style={styles.titleRow}>
-                  <Text style={[styles.rowTitle, { color: c.text }]}>{p.poNo}</Text>
-                  <StatusPill status={STATUS_TONE[p.status]} label={p.status} />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load purchases"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(p) => p.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: p }) => (
+            <Pressable onPress={() => navigation.navigate('PurchaseDetail', { id: p.id })} accessibilityRole="button">
+              <Card style={styles.row}>
+                <View style={styles.rowTexts}>
+                  <View style={styles.titleRow}>
+                    <Text style={[styles.rowTitle, { color: c.text }]}>{p.poNo}</Text>
+                    <StatusPill status={STATUS_TONE[p.status]} label={p.status} />
+                  </View>
+                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                    {p.supplierName} · {p.items.length} items · {formatDate(p.at)}
+                  </Text>
                 </View>
-                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                  {p.supplierName} · {p.items.length} items · {formatDate(p.at)}
-                </Text>
-              </View>
-              <Text style={[styles.total, { color: c.primaryDark }]}>{formatMoney(p.total, 0)}</Text>
-            </Card>
-          </Pressable>
-        )}
-        ListEmptyComponent={
-          <EmptyState icon="truck" title="No purchase orders" message="Create one to restock your shelves." />
-        }
-      />
+                <Text style={[styles.total, { color: c.primaryDark }]}>{formatMoney(p.total, 0)}</Text>
+              </Card>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="truck" title="No purchase orders" message="Create one to restock your shelves." />
+          }
+        />
+      )}
 
       {user?.role === 'admin' ? (
         <FAB onPress={() => navigation.navigate('NewPurchase', {})} label="New PO" />

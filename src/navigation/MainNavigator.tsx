@@ -70,6 +70,12 @@ import { NotificationsScreen } from '../screens/notifications/NotificationsScree
 import { AuditLogScreen } from '../screens/misc/AuditLogScreen';
 import { ChangePasswordScreen } from '../screens/auth/ChangePasswordScreen';
 
+// SaaS Multi-Tenant & Billing screens
+import { OrganizationSelectScreen } from '../screens/saas/OrganizationSelectScreen';
+import { BillingSubscriptionScreen } from '../screens/saas/BillingSubscriptionScreen';
+import { TeamMembersScreen } from '../screens/saas/TeamMembersScreen';
+import { SuperAdminDashboardScreen } from '../screens/saas/SuperAdminDashboardScreen';
+
 const Stack = createNativeStackNavigator<MainStackParamList>();
 
 /**
@@ -153,6 +159,12 @@ export const MainNavigator: React.FC = () => {
         <Stack.Screen name="NotificationPrefs" component={NotificationPrefsScreen} />
         <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />
         <Stack.Screen name="AuditLog" component={AuditLogScreen} />
+
+        {/* SaaS Multi-Tenant & Subscription Screens */}
+        <Stack.Screen name="OrganizationSelect" component={OrganizationSelectScreen} />
+        <Stack.Screen name="BillingSubscription" component={BillingSubscriptionScreen} />
+        <Stack.Screen name="TeamMembers" component={TeamMembersScreen} />
+        <Stack.Screen name="SuperAdminDashboard" component={SuperAdminDashboardScreen} />
       </Stack.Navigator>
 
       <AppDrawer />

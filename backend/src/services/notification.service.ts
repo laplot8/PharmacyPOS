@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { Notification, NotificationType } from '../models/Notification';
 import { UserPreferences } from '../models/Settings';
 import { User } from '../models/User';
+import { OrganizationMember } from '../models/OrganizationMember';
 import { sendPushToTokens } from './firebase.service';
 
 const PREFERENCE_FIELD_BY_TYPE: Record<NotificationType, keyof import('../models/Settings').UserPreferencesDoc | null> = {
@@ -9,6 +10,7 @@ const PREFERENCE_FIELD_BY_TYPE: Record<NotificationType, keyof import('../models
   expiry: 'notifyExpiry',
   payment_due: 'notifyPaymentDue',
   security: 'notifySecurity',
+  subscription: null,
   general: null, // always delivered — no opt-out category for it
 };
 
@@ -22,6 +24,7 @@ const PREFERENCE_FIELD_BY_TYPE: Record<NotificationType, keyof import('../models
  * user's `UserPreferences.fcmTokens` so they don't keep failing silently forever.
  */
 export async function pushNotification(params: {
+  organizationId?: Types.ObjectId | string;
   type: NotificationType;
   title: string;
   message: string;
@@ -32,9 +35,19 @@ export async function pushNotification(params: {
 
   const prefField = PREFERENCE_FIELD_BY_TYPE[params.type];
 
-  const targetUserIds: string[] = params.userId
-    ? [String(params.userId)]
-    : (await User.find({ role: 'admin', isActive: true }).select('_id')).map((u) => String(u._id));
+  let targetUserIds: string[] = [];
+  if (params.userId) {
+    targetUserIds = [String(params.userId)];
+  } else if (params.organizationId) {
+    const members = await OrganizationMember.find({
+      organizationId: params.organizationId,
+      status: 'active',
+      role: { $in: ['owner', 'admin', 'manager'] },
+    }).select('userId');
+    targetUserIds = members.map((m) => String(m.userId));
+  } else {
+    targetUserIds = (await User.find({ role: 'admin', isActive: true }).select('_id')).map((u) => String(u._id));
+  }
 
   if (targetUserIds.length === 0) return;
 

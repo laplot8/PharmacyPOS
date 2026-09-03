@@ -34,7 +34,7 @@ const Cross: React.FC<{ size: number; color: string }> = ({ size, color }) => {
   );
 };
 
-// Flat vector mark (no raster image, no gradient — see project Flat Design system).
+// Flat vector mark (the official vector-shaped application logo).
 export const Logo: React.FC<LogoProps> = ({ size = 88, style, withCard = false }) => {
   const { themeColors: c } = useAppTheme();
   const radius = size * 0.28;

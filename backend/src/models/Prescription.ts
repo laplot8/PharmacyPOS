@@ -3,6 +3,7 @@ import { Schema, model, Types } from 'mongoose';
 export type PrescriptionStatus = 'pending' | 'verified' | 'rejected';
 
 export interface PrescriptionDoc {
+  organizationId: Types.ObjectId;
   customerId?: Types.ObjectId;
   patientName: string;
   doctorName?: string;
@@ -18,6 +19,7 @@ export interface PrescriptionDoc {
 
 const prescriptionSchema = new Schema<PrescriptionDoc>(
   {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     patientName: { type: String, required: true, trim: true },
     doctorName: { type: String, trim: true },
@@ -32,5 +34,7 @@ const prescriptionSchema = new Schema<PrescriptionDoc>(
   },
   { timestamps: true },
 );
+
+prescriptionSchema.index({ organizationId: 1, createdAt: -1 });
 
 export const Prescription = model<PrescriptionDoc>('Prescription', prescriptionSchema);

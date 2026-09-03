@@ -18,6 +18,7 @@ export type SecurityEventType =
   | 'user_deactivated_self_session_revoked';
 
 export interface SecurityEventDoc {
+  organizationId?: Types.ObjectId;
   type: SecurityEventType;
   userId?: Types.ObjectId;
   email?: string;
@@ -28,6 +29,7 @@ export interface SecurityEventDoc {
 
 const securityEventSchema = new Schema<SecurityEventDoc>(
   {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', index: true },
     type: { type: String, required: true, index: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
     email: { type: String },

@@ -33,7 +33,7 @@ async function loadLowStock() {
 export const LowStockScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const { data, loading } = useApi(loadLowStock);
+  const { data, loading, error, reload } = useApi(loadLowStock);
 
   if (loading && !data) {
     return (
@@ -42,7 +42,20 @@ export const LowStockScreen: React.FC = () => {
       </View>
     );
   }
-  if (!data) return null;
+  if (!data) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Low Stock" onBack={() => navigation.goBack()} />
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load low stock"
+          message={error ?? 'Something went wrong. Please try again.'}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      </View>
+    );
+  }
 
   const { items } = data;
   const reorderCost = items.reduce(

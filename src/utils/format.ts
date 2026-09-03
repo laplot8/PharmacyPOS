@@ -6,14 +6,22 @@ export const genId = (prefix: string): string => {
   return `${prefix}-${Date.now().toString(36)}${counter}`;
 };
 
-export const CURRENCY = 'Rs';
+// Mutable, not a constant: the real value lives in the backend's PharmacySettings.currencySymbol
+// (Settings > Currency & Tax) and is loaded once per session (see AuthContext) then updated again
+// immediately whenever that screen saves a change — every already-mounted screen picks up the new
+// symbol on its next render without needing an app restart. 'Rs' is only the pre-load default.
+let currencySymbol = 'Rs';
+
+export const setCurrencySymbol = (symbol: string): void => {
+  currencySymbol = symbol;
+};
 
 export const formatMoney = (value: number, decimals = 2): string => {
   const fixed = Math.abs(value).toFixed(decimals);
   const [intPart, decPart] = fixed.split('.');
   const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const sign = value < 0 ? '-' : '';
-  return `${sign}${CURRENCY} ${grouped}${decPart ? `.${decPart}` : ''}`;
+  return `${sign}${currencySymbol} ${grouped}${decPart ? `.${decPart}` : ''}`;
 };
 
 export const formatNumber = (value: number): string =>

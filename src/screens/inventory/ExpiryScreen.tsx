@@ -37,7 +37,7 @@ export const ExpiryScreen: React.FC = () => {
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('expired');
 
-  const { data, loading } = useApi(loadExpiryData);
+  const { data, loading, error, reload } = useApi(loadExpiryData);
 
   if (loading && !data) {
     return (
@@ -46,7 +46,20 @@ export const ExpiryScreen: React.FC = () => {
       </View>
     );
   }
-  if (!data) return null;
+  if (!data) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Expiry Management" onBack={() => navigation.goBack()} />
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load expiry data"
+          message={error ?? 'Something went wrong. Please try again.'}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      </View>
+    );
+  }
 
   const rows: Batch[] = tab === 'expired' ? data.expired : tab === '30' ? data.exp30 : data.exp90;
   const disposalValue = rows.reduce((s, b) => s + b.quantity * b.purchasePrice, 0);

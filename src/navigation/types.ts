@@ -70,4 +70,12 @@ export type MainStackParamList = {
   NotificationPrefs: undefined;
   ChangePassword: undefined;
   AuditLog: undefined;
+
+  // SaaS Multi-Tenant & Billing routes
+  OrganizationSelect: undefined;
+  OnboardingWizard: undefined;
+  OrganizationSettings: undefined;
+  BillingSubscription: undefined;
+  TeamMembers: undefined;
+  SuperAdminDashboard: undefined;
 };

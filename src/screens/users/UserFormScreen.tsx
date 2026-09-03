@@ -9,6 +9,7 @@ import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Icon } from '../../components/Icon';
+import { EmptyState } from '../../components/EmptyState';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
@@ -24,7 +25,7 @@ export const UserFormScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'UserForm'>>();
   const id = route.params?.id;
-  const { data: editing, loading, error } = useApiOnce(() => (id ? getUser(id) : Promise.resolve(undefined)), [id]);
+  const { data: editing, loading, error, reload } = useApiOnce(() => (id ? getUser(id) : Promise.resolve(undefined)), [id]);
 
   if (loading) {
     return (
@@ -38,7 +39,7 @@ export const UserFormScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="User" onBack={() => navigation.goBack()} />
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load form" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }

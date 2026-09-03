@@ -11,6 +11,11 @@ export interface UserDoc extends Document {
   passwordHash: string;
   role: Role;
   isActive: boolean;
+  isSuperAdmin: boolean;
+  defaultOrganizationId?: Types.ObjectId;
+  emailVerified: boolean;
+  emailVerificationToken?: string;
+  emailVerificationExpires?: Date;
   avatarUrl?: string;
   lastLoginAt?: Date;
   lastPasswordChangeAt?: Date;
@@ -34,6 +39,11 @@ const userSchema = new Schema<UserDoc>(
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ALL_ROLES, required: true, default: 'cashier' },
     isActive: { type: Boolean, default: true },
+    isSuperAdmin: { type: Boolean, default: false },
+    defaultOrganizationId: { type: Schema.Types.ObjectId, ref: 'Organization' },
+    emailVerified: { type: Boolean, default: false },
+    emailVerificationToken: { type: String, select: false },
+    emailVerificationExpires: { type: Date },
     avatarUrl: { type: String },
     lastLoginAt: { type: Date },
     lastPasswordChangeAt: { type: Date },

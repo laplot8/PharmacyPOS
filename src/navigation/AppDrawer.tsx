@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated, Easing, Platform, Pressable, ScrollView,
   StatusBar, StyleSheet, Text, useWindowDimensions, View,
@@ -13,7 +13,7 @@ import { useDrawer } from './DrawerContext';
 import { navigateFromDrawer } from './navigationRef';
 import { MainStackParamList } from './types';
 import { useAuth } from '../auth/AuthContext';
-import { unreadCount } from '../data/store';
+import { listNotifications } from '../api/notifications.api';
 import { UserRole } from '../types';
 
 interface DrawerItem {
@@ -29,8 +29,9 @@ interface DrawerSection {
   items: DrawerItem[];
 }
 
-const ALL: UserRole[] = ['admin', 'cashier'];
-const ADMIN: UserRole[] = ['admin'];
+const ALL: UserRole[] = ['owner', 'admin', 'manager', 'pharmacist', 'cashier'];
+const ADMIN: UserRole[] = ['owner', 'admin', 'manager'];
+const SAAS_ADMIN: UserRole[] = ['owner', 'admin'];
 
 const SECTIONS: DrawerSection[] = [
   {
@@ -41,8 +42,20 @@ const SECTIONS: DrawerSection[] = [
     ],
   },
   {
+    title: 'SaaS & Workspace',
+    items: [
+      { name: 'OrganizationSelect', label: 'Switch Workspace', icon: 'briefcase', roles: ALL },
+      { name: 'TeamMembers', label: 'Team Members', icon: 'users', roles: ADMIN },
+      { name: 'BillingSubscription', label: 'Billing & Subscription', icon: 'credit-card', roles: SAAS_ADMIN },
+      { name: 'SuperAdminDashboard', label: 'SaaS Platform Operations', icon: 'shield', roles: ['owner', 'admin'] },
+    ],
+  },
+  {
     title: 'Catalog',
-    items: [{ name: 'Medicines', label: 'Medicines', icon: 'pharmacy', roles: ALL }],
+    items: [
+      { name: 'Medicines', label: 'Medicines', icon: 'pharmacy', roles: ALL },
+      { name: 'Catalog', label: 'Categories & Brands', icon: 'tag', roles: ADMIN },
+    ],
   },
   {
     title: 'Inventory',
@@ -88,7 +101,26 @@ export const AppDrawer: React.FC = () => {
   const { width: windowWidth } = useWindowDimensions();
   const drawerWidth = Math.min(windowWidth * 0.84, 320);
   const progress = useRef(new Animated.Value(0)).current;
-  const unread = unreadCount();
+  const [unread, setUnread] = useState(0);
+
+  // Fetch the real unread count from the backend each time the drawer opens — this used to read
+  // the frozen Week-1 mock `notifications` array via `unreadCount()` from `src/data/store.ts`,
+  // which never reflected real API data (see MEMORY.md: that store is dead code post-Week-3
+  // integration except for the "Coming Soon" barcode screens' decoration).
+  useEffect(() => {
+    if (!visible || !user) return;
+    let cancelled = false;
+    listNotifications(true)
+      .then((res) => {
+        if (!cancelled) setUnread(res.unreadCount);
+      })
+      .catch(() => {
+        // Badge is a nice-to-have; a failed fetch just leaves the last known count.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, user]);
 
   useEffect(() => {
     Animated.timing(progress, {

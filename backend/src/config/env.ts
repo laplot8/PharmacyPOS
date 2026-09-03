@@ -81,6 +81,13 @@ const envSchema = z.object({
 
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
   GLOBAL_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(600),
+  // Separate from AUTH_RATE_LIMIT_MAX so exhausting one auth step's budget (e.g. hammering
+  // /register) never reads as a shared budget with an unrelated step on the same IP.
+  OTP_VERIFY_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  REFRESH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
+  TWO_FA_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(15),
+  UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
+  REPORT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
@@ -146,6 +153,11 @@ export const env = {
 
   authRateLimitMax: e.AUTH_RATE_LIMIT_MAX,
   globalRateLimitMax: e.GLOBAL_RATE_LIMIT_MAX,
+  otpVerifyRateLimitMax: e.OTP_VERIFY_RATE_LIMIT_MAX,
+  refreshRateLimitMax: e.REFRESH_RATE_LIMIT_MAX,
+  twoFaRateLimitMax: e.TWO_FA_RATE_LIMIT_MAX,
+  uploadRateLimitMax: e.UPLOAD_RATE_LIMIT_MAX,
+  reportRateLimitMax: e.REPORT_RATE_LIMIT_MAX,
 
   logLevel: e.LOG_LEVEL,
 };

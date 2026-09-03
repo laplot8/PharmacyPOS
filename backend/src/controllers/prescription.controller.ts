@@ -16,8 +16,11 @@ export const createPrescriptionSchema = z.object({
 export const rejectSchema = z.object({ reason: z.string().min(3).max(300) });
 
 export const listPrescriptions = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { status, customerId, page = '1', limit = '20' } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (status) filter.status = status;
   if (customerId) filter.customerId = customerId;
 
@@ -36,32 +39,44 @@ export const listPrescriptions = asyncHandler(async (req: Request, res: Response
 });
 
 export const getPrescription = asyncHandler(async (req: Request, res: Response) => {
-  const item = await Prescription.findById(req.params.id).populate('customerId', 'name phone');
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const item = await Prescription.findOne({ _id: req.params.id, organizationId: orgId }).populate('customerId', 'name phone');
   if (!item) throw new AppError('Prescription not found', 404);
   res.json({ success: true, data: item });
 });
 
 export const createPrescription = asyncHandler(async (req: Request, res: Response) => {
-  const item = await Prescription.create({ ...req.body, createdBy: req.user!.id });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const item = await Prescription.create({ ...req.body, organizationId: orgId, createdBy: req.user!.id });
   res.status(201).json({ success: true, data: item });
 });
 
 export const verifyPrescription = asyncHandler(async (req: Request, res: Response) => {
-  const item = await Prescription.findById(req.params.id);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const item = await Prescription.findOne({ _id: req.params.id, organizationId: orgId });
   if (!item) throw new AppError('Prescription not found', 404);
 
   item.status = 'verified';
   item.verifiedBy = req.user!.id as any;
   item.verifiedAt = new Date();
   await item.save();
-  await writeAudit({ userId: req.user!.id as any, action: 'prescription.verify', entityType: 'Prescription', entityId: String(item._id) });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'prescription.verify', entityType: 'Prescription', entityId: String(item._id) });
 
   res.json({ success: true, data: item });
 });
 
 export const rejectPrescription = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { reason } = req.body as z.infer<typeof rejectSchema>;
-  const item = await Prescription.findById(req.params.id);
+  const item = await Prescription.findOne({ _id: req.params.id, organizationId: orgId });
   if (!item) throw new AppError('Prescription not found', 404);
 
   item.status = 'rejected';
@@ -69,7 +84,7 @@ export const rejectPrescription = asyncHandler(async (req: Request, res: Respons
   item.verifiedBy = req.user!.id as any;
   item.verifiedAt = new Date();
   await item.save();
-  await writeAudit({ userId: req.user!.id as any, action: 'prescription.reject', entityType: 'Prescription', entityId: String(item._id) });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'prescription.reject', entityType: 'Prescription', entityId: String(item._id) });
 
   res.json({ success: true, data: item });
 });

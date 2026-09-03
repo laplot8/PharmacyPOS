@@ -16,6 +16,7 @@ export interface PurchaseItemSub {
 export type PurchaseStatus = 'draft' | 'received' | 'cancelled';
 
 export interface PurchaseDoc {
+  organizationId: Types.ObjectId;
   poNumber: string;
   supplierId: Types.ObjectId;
   items: PurchaseItemSub[];
@@ -47,7 +48,8 @@ const purchaseItemSchema = new Schema<PurchaseItemSub>(
 
 const purchaseSchema = new Schema<PurchaseDoc>(
   {
-    poNumber: { type: String, required: true, unique: true },
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    poNumber: { type: String, required: true },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', required: true, index: true },
     items: [purchaseItemSchema],
     subtotal: { type: Number, required: true },
@@ -62,6 +64,9 @@ const purchaseSchema = new Schema<PurchaseDoc>(
   { timestamps: true },
 );
 
+purchaseSchema.index({ organizationId: 1, poNumber: 1 }, { unique: true });
+purchaseSchema.index({ organizationId: 1, createdAt: -1 });
+
 export const Purchase = model<PurchaseDoc>('Purchase', purchaseSchema);
 
 export interface PurchaseReturnItemSub {
@@ -73,6 +78,7 @@ export interface PurchaseReturnItemSub {
 }
 
 export interface PurchaseReturnDoc {
+  organizationId: Types.ObjectId;
   returnNo: string;
   purchaseId: Types.ObjectId;
   supplierId: Types.ObjectId;
@@ -95,7 +101,8 @@ const purchaseReturnItemSchema = new Schema<PurchaseReturnItemSub>(
 
 const purchaseReturnSchema = new Schema<PurchaseReturnDoc>(
   {
-    returnNo: { type: String, required: true, unique: true },
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    returnNo: { type: String, required: true },
     purchaseId: { type: Schema.Types.ObjectId, ref: 'Purchase', required: true, index: true },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', required: true },
     items: [purchaseReturnItemSchema],
@@ -105,5 +112,7 @@ const purchaseReturnSchema = new Schema<PurchaseReturnDoc>(
   },
   { timestamps: true },
 );
+
+purchaseReturnSchema.index({ organizationId: 1, returnNo: 1 }, { unique: true });
 
 export const PurchaseReturn = model<PurchaseReturnDoc>('PurchaseReturn', purchaseReturnSchema);

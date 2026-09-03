@@ -75,7 +75,7 @@ export const LineChart: React.FC<LineChartProps> = ({ data, labels, height = 170
       {labels?.length ? (
         <View style={styles.labels}>
           {labels.map((l) => (
-            <Text key={l} style={[styles.label, { color: c.textDisabled }]}>{l}</Text>
+            <Text key={l} style={[styles.label, { color: c.textDisabled }]} numberOfLines={1}>{l}</Text>
           ))}
         </View>
       ) : null}

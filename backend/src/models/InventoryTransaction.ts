@@ -3,6 +3,7 @@ import { Schema, model, Types } from 'mongoose';
 export type InventoryTxType = 'purchase_in' | 'sale_out' | 'sale_return_in' | 'purchase_return_out' | 'adjustment_in' | 'adjustment_out' | 'disposal_out';
 
 export interface InventoryTransactionDoc {
+  organizationId: Types.ObjectId;
   medicineId: Types.ObjectId;
   batchId: Types.ObjectId;
   type: InventoryTxType;
@@ -15,6 +16,7 @@ export interface InventoryTransactionDoc {
 
 const inventoryTransactionSchema = new Schema<InventoryTransactionDoc>(
   {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
     medicineId: { type: Schema.Types.ObjectId, ref: 'Medicine', required: true, index: true },
     batchId: { type: Schema.Types.ObjectId, ref: 'Batch', required: true, index: true },
     type: {
@@ -30,5 +32,7 @@ const inventoryTransactionSchema = new Schema<InventoryTransactionDoc>(
   },
   { timestamps: true },
 );
+
+inventoryTransactionSchema.index({ organizationId: 1, createdAt: -1 });
 
 export const InventoryTransaction = model<InventoryTransactionDoc>('InventoryTransaction', inventoryTransactionSchema);

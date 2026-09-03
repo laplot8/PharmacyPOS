@@ -1,14 +1,17 @@
 import { Schema, model } from 'mongoose';
 
 function namedEntity(collectionLabel: string) {
-  return new Schema(
+  const schema = new Schema(
     {
-      name: { type: String, required: true, trim: true, unique: true },
+      organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+      name: { type: String, required: true, trim: true },
       description: { type: String, trim: true },
       isActive: { type: Boolean, default: true },
     },
     { timestamps: true, collection: collectionLabel },
   );
+  schema.index({ organizationId: 1, name: 1 }, { unique: true });
+  return schema;
 }
 
 export const Category = model('Category', namedEntity('categories'));

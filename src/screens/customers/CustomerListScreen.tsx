@@ -23,7 +23,7 @@ export const CustomerListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
 
-  const { data, loading, reload } = useApi(async () => {
+  const { data, loading, error, reload } = useApi(async () => {
     const [customers, notifs] = await Promise.all([listCustomers(query.trim() || undefined), listNotifications(true)]);
     return { customers, unread: notifs.unreadCount };
   }, [query]);
@@ -49,28 +49,38 @@ export const CustomerListScreen: React.FC = () => {
       <View style={styles.controls}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search name or phone..." />
       </View>
-      <FlatList
-        data={customers}
-        keyExtractor={(cu) => cu.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: cu }) => (
-          <Pressable onPress={() => navigation.navigate('CustomerProfile', { id: cu.id })} accessibilityRole="button">
-            <Card style={styles.row}>
-              <Avatar name={cu.name} size={42} tone={cu.loyaltyPoints > 300 ? 'warning' : 'primary'} />
-              <View style={styles.rowTexts}>
-                <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{cu.name}</Text>
-                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>{cu.phone}</Text>
-              </View>
-              <View style={styles.rowRight}>
-                <Text style={[styles.points, { color: c.textSecondary }]}>{cu.loyaltyPoints} pts</Text>
-              </View>
-            </Card>
-          </Pressable>
-        )}
-        ListEmptyComponent={
-          <EmptyState icon="users" title="No customers found" message="Try a different name or number." />
-        }
-      />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load customers"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={customers}
+          keyExtractor={(cu) => cu.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: cu }) => (
+            <Pressable onPress={() => navigation.navigate('CustomerProfile', { id: cu.id })} accessibilityRole="button">
+              <Card style={styles.row}>
+                <Avatar name={cu.name} size={42} tone={cu.loyaltyPoints > 300 ? 'warning' : 'primary'} />
+                <View style={styles.rowTexts}>
+                  <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{cu.name}</Text>
+                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>{cu.phone}</Text>
+                </View>
+                <View style={styles.rowRight}>
+                  <Text style={[styles.points, { color: c.textSecondary }]}>{cu.loyaltyPoints} pts</Text>
+                </View>
+              </Card>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="users" title="No customers found" message="Try a different name or number." />
+          }
+        />
+      )}
       <FAB
         icon="user"
         label="Add"

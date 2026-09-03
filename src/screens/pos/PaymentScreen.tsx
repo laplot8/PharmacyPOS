@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -126,6 +126,7 @@ export const PaymentScreen: React.FC = () => {
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader title="Payment" subtitle={`Invoice total ${formatMoney(totals.total)}`} onBack={() => navigation.goBack()} />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Card style={styles.dueCard}>
           <Text style={[styles.dueLabel, { color: c.textSecondary }]}>Amount Due</Text>
@@ -249,6 +250,7 @@ export const PaymentScreen: React.FC = () => {
                 {mixedRows.length > 1 ? (
                   <Pressable
                     onPress={() => setMixedRows((prev) => prev.filter((r) => r.key !== row.key))}
+                    hitSlop={13}
                     accessibilityRole="button"
                     accessibilityLabel="Remove payment line"
                   >
@@ -278,7 +280,7 @@ export const PaymentScreen: React.FC = () => {
                 <Text
                   style={[
                     styles.remainingValue,
-                    { color: Math.abs(mixedRemaining) < 0.001 ? c.success : mixedRemaining > 0 ? c.warning : c.error },
+                    { color: Math.abs(mixedRemaining) < 0.001 ? c.success : mixedRemaining > 0 ? c.warningText : c.error },
                   ]}
                 >
                   {formatMoney(mixedRemaining)}
@@ -292,6 +294,7 @@ export const PaymentScreen: React.FC = () => {
           <Button title={processing ? 'Processing…' : 'Complete Sale'} onPress={completeSale} loading={processing} />
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 };

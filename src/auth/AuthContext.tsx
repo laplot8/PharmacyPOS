@@ -2,9 +2,21 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { AppUser } from '../types';
 import * as authApi from '../api/auth.api';
 import { updateMe } from '../api/users.api';
+import { getPharmacySettings } from '../api/settings.api';
+import { setCurrencySymbol } from '../utils/format';
 import { getAccessToken } from '../api/tokenStorage';
 import { registerSessionExpiredHandler } from '../api/client';
 import { disarmBiometricLock } from './appLock';
+
+// Fire-and-forget: loads the pharmacy's configured currency symbol once per authenticated session
+// so `formatMoney` (used everywhere prices are shown) reflects Settings > Currency & Tax instead of
+// its hardcoded default. Never blocks or fails the auth flow itself — a network hiccup here just
+// means prices show the default symbol until the next successful load.
+const loadCurrencySymbol = () => {
+  getPharmacySettings()
+    .then((settings) => setCurrencySymbol(settings.currencySymbol))
+    .catch(() => undefined);
+};
 
 interface AuthContextValue {
   user: AppUser | null;
@@ -53,6 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const me = await authApi.fetchMe();
         setUser(me);
+        loadCurrencySymbol();
       } catch {
         await authApi.logout();
       } finally {
@@ -71,12 +84,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const result = await authApi.login(email, password, twoFactorCode);
     if (result.requiresTwoFactor) return { requiresTwoFactor: true };
     setUser(result.user ?? null);
+    loadCurrencySymbol();
     return { requiresTwoFactor: false };
   }, []);
 
   const signUp = useCallback(async (name: string, email: string, phone: string | undefined, password: string) => {
     const newUser = await authApi.register(name, email, phone, password);
     setUser(newUser);
+    loadCurrencySymbol();
   }, []);
 
   const updateProfile = useCallback(async (patch: { name?: string; phone?: string }) => {

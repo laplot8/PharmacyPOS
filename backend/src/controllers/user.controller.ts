@@ -1,16 +1,18 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { User, hashPassword } from '../models/User';
-import { ALL_ROLES } from '../models/Permission';
+import { OrganizationMember } from '../models/OrganizationMember';
+import { ALL_ROLES, Role } from '../models/Permission';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
 import { writeAudit } from '../models/AuditLog';
 import { strongPasswordSchema } from '../utils/passwordPolicy';
 import { revokeAllUserTokens } from '../services/jwt.service';
+import { assertQuotaAvailable } from '../services/entitlement.service';
 
 export const createUserSchema = z.object({
   name: z.string().min(2).max(80),
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email(),
   phone: z.string().min(7).max(20).optional(),
   password: strongPasswordSchema,
   role: z.enum(ALL_ROLES as [string, ...string[]]),
@@ -30,13 +32,13 @@ export const updateMeSchema = z.object({
   phone: z.string().min(7).max(20).optional(),
 });
 
-function publicUser(u: { _id: unknown; name: string; email: string; phone?: string; role: string; isActive: boolean; avatarUrl?: string; lastLoginAt?: Date; createdAt?: Date }) {
+function publicUser(u: any, memberRole?: string) {
   return {
     id: String(u._id),
     name: u.name,
     email: u.email,
     phone: u.phone,
-    role: u.role,
+    role: memberRole || u.role,
     isActive: u.isActive,
     avatarUrl: u.avatarUrl,
     lastLoginAt: u.lastLoginAt,
@@ -45,81 +47,143 @@ function publicUser(u: { _id: unknown; name: string; email: string; phone?: stri
 }
 
 export const listUsers = asyncHandler(async (req: Request, res: Response) => {
-  const { role, isActive, q, page = '1', limit = '20' } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
-  if (role) filter.role = role;
-  if (isActive !== undefined) filter.isActive = isActive === 'true';
-  if (q) filter.$or = [{ name: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }];
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
 
-  const pageNum = Math.max(1, Number(page));
-  const limitNum = Math.min(100, Math.max(1, Number(limit)));
+  const members = await OrganizationMember.find({ organizationId: orgId }).populate('userId');
 
-  const [users, total] = await Promise.all([
-    User.find(filter)
-      .sort({ createdAt: -1 })
-      .skip((pageNum - 1) * limitNum)
-      .limit(limitNum),
-    User.countDocuments(filter),
-  ]);
+  const usersList = members
+    .map((m) => {
+      const u = m.userId as any;
+      if (!u) return null;
+      return publicUser(u, m.role);
+    })
+    .filter(Boolean);
 
-  res.json({ success: true, data: users.map(publicUser), meta: { page: pageNum, limit: limitNum, total } });
+  res.json({ success: true, data: usersList, meta: { total: usersList.length } });
 });
 
 export const getUser = asyncHandler(async (req: Request, res: Response) => {
-  const user = await User.findById(req.params.id);
-  if (!user) throw new AppError('User not found', 404);
-  res.json({ success: true, data: publicUser(user) });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const member = await OrganizationMember.findOne({ organizationId: orgId, userId: req.params.id }).populate('userId');
+  if (!member || !member.userId) throw new AppError('User not found in organization', 404);
+
+  res.json({ success: true, data: publicUser(member.userId, member.role) });
 });
 
 export const createUser = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  await assertQuotaAvailable(orgId, 'users');
+
   const body = req.body as z.infer<typeof createUserSchema>;
-  const existing = await User.findOne({ email: body.email });
-  if (existing) throw new AppError('An account with this email already exists', 409);
+  let user = await User.findOne({ email: body.email });
 
-  const passwordHash = await hashPassword(body.password);
-  const user = await User.create({ ...body, passwordHash, lastPasswordChangeAt: new Date() });
-  await writeAudit({ userId: req.user!.id as any, action: 'user.create', entityType: 'User', entityId: String(user._id) });
+  if (!user) {
+    const passwordHash = await hashPassword(body.password);
+    user = await User.create({
+      name: body.name,
+      email: body.email,
+      phone: body.phone,
+      passwordHash,
+      role: body.role as Role,
+      defaultOrganizationId: orgId,
+      lastPasswordChangeAt: new Date(),
+    });
+  }
 
-  res.status(201).json({ success: true, data: publicUser(user) });
+  const existingMember = await OrganizationMember.findOne({ organizationId: orgId, userId: user._id });
+  if (existingMember && existingMember.status === 'active') {
+    throw new AppError('User is already an active member of this organization', 400);
+  }
+
+  if (existingMember) {
+    existingMember.status = 'active';
+    existingMember.role = body.role as Role;
+    await existingMember.save();
+  } else {
+    await OrganizationMember.create({
+      organizationId: orgId,
+      userId: user._id,
+      role: body.role as Role,
+      status: 'active',
+    });
+  }
+
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'user.create', entityType: 'User', entityId: String(user._id) });
+
+  res.status(201).json({ success: true, data: publicUser(user, body.role) });
 });
 
 export const updateUser = asyncHandler(async (req: Request, res: Response) => {
-  const user = await User.findById(req.params.id);
-  if (!user) throw new AppError('User not found', 404);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
 
-  Object.assign(user, req.body as z.infer<typeof updateUserSchema>);
-  await user.save();
-  await writeAudit({ userId: req.user!.id as any, action: 'user.update', entityType: 'User', entityId: String(user._id) });
+  const member = await OrganizationMember.findOne({ organizationId: orgId, userId: req.params.id }).populate('userId');
+  if (!member || !member.userId) throw new AppError('User not found in organization', 404);
 
-  res.json({ success: true, data: publicUser(user) });
+  const body = req.body as z.infer<typeof updateUserSchema>;
+  const user = member.userId as any;
+
+  if (String(user._id) === req.user!.id) {
+    if (body.name) user.name = body.name;
+    if (body.phone !== undefined) user.phone = body.phone;
+    if (body.avatarUrl !== undefined) user.avatarUrl = body.avatarUrl;
+    await user.save();
+  }
+
+  if (body.role) {
+    if (member.role === 'owner') {
+      throw new AppError('Cannot change role of organization owner', 400);
+    }
+    member.role = body.role as Role;
+    await member.save();
+  }
+
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'user.update', entityType: 'User', entityId: String(user._id) });
+
+  res.json({ success: true, data: publicUser(user, member.role) });
 });
 
 export const setUserActive = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { isActive } = req.body as { isActive: boolean };
-  const user = await User.findById(req.params.id);
-  if (!user) throw new AppError('User not found', 404);
-  if (String(user._id) === req.user!.id) throw new AppError('You cannot deactivate your own account', 400);
+  const member = await OrganizationMember.findOne({ organizationId: orgId, userId: req.params.id }).populate('userId');
+  if (!member || !member.userId) throw new AppError('User not found in organization', 404);
+  if (String(member.userId._id) === req.user!.id) throw new AppError('You cannot deactivate your own account', 400);
 
-  user.isActive = isActive;
-  await user.save();
-  if (!isActive) await revokeAllUserTokens(user._id, 'admin_revoked');
-  await writeAudit({ userId: req.user!.id as any, action: isActive ? 'user.activate' : 'user.deactivate', entityType: 'User', entityId: String(user._id) });
+  member.status = isActive ? 'active' : 'suspended';
+  await member.save();
 
-  res.json({ success: true, data: publicUser(user) });
+  if (!isActive) await revokeAllUserTokens(member.userId._id, 'admin_revoked');
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: isActive ? 'user.activate' : 'user.deactivate', entityType: 'User', entityId: String(member.userId._id) });
+
+  res.json({ success: true, data: publicUser(member.userId, member.role) });
 });
 
 export const resetUserPassword = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const member = await OrganizationMember.findOne({ organizationId: orgId, userId: req.params.id }).populate('userId');
+  if (!member || !member.userId) throw new AppError('User not found in organization', 404);
+
   const { newPassword } = req.body as z.infer<typeof resetUserPasswordSchema>;
-  const user = await User.findById(req.params.id);
-  if (!user) throw new AppError('User not found', 404);
+  const user = member.userId as any;
 
   user.passwordHash = await hashPassword(newPassword);
   user.lastPasswordChangeAt = new Date();
   user.failedLoginAttempts = 0;
   user.lockedUntil = undefined;
   await user.save();
+
   await revokeAllUserTokens(user._id, 'admin_revoked');
-  await writeAudit({ userId: req.user!.id as any, action: 'user.reset_password', entityType: 'User', entityId: String(user._id) });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'user.reset_password', entityType: 'User', entityId: String(user._id) });
 
   res.json({ success: true, message: 'Password reset successfully.' });
 });

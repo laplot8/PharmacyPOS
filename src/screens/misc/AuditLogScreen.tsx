@@ -29,7 +29,7 @@ export const AuditLogScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const [query, setQuery] = useState('');
 
-  const { data, loading } = useApi(() => listAuditLogs({ page: 1 }));
+  const { data, loading, error, reload } = useApi(() => listAuditLogs({ page: 1 }));
 
   const rows = (data ?? [])
     .filter((e) => {
@@ -52,29 +52,39 @@ export const AuditLogScreen: React.FC = () => {
       <View style={styles.controls}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search action, entity or user..." />
       </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(e) => e.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: e }) => (
-          <Card style={styles.row}>
-            <View style={styles.rowTop}>
-              <StatusPill status={ACTION_TONE(e.action)} label={e.action} />
-              <Text style={[styles.time, { color: c.textDisabled }]}>{formatDateTime(e.at)}</Text>
-            </View>
-            {e.entity ? (
-              <Text style={[styles.entity, { color: c.text }]} numberOfLines={1}>{e.entity}</Text>
-            ) : null}
-            {e.details ? (
-              <Text style={[styles.details, { color: c.textSecondary }]} numberOfLines={2}>{e.details}</Text>
-            ) : null}
-            <Text style={[styles.by, { color: c.textDisabled }]}>by {e.by}</Text>
-          </Card>
-        )}
-        ListEmptyComponent={
-          <EmptyState icon="history" title="No audit entries" message="System-tracked changes will appear here." />
-        }
-      />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load audit log"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(e) => e.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: e }) => (
+            <Card style={styles.row}>
+              <View style={styles.rowTop}>
+                <StatusPill status={ACTION_TONE(e.action)} label={e.action} />
+                <Text style={[styles.time, { color: c.textDisabled }]}>{formatDateTime(e.at)}</Text>
+              </View>
+              {e.entity ? (
+                <Text style={[styles.entity, { color: c.text }]} numberOfLines={1}>{e.entity}</Text>
+              ) : null}
+              {e.details ? (
+                <Text style={[styles.details, { color: c.textSecondary }]} numberOfLines={2}>{e.details}</Text>
+              ) : null}
+              <Text style={[styles.by, { color: c.textDisabled }]}>by {e.by}</Text>
+            </Card>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="history" title="No audit entries" message="System-tracked changes will appear here." />
+          }
+        />
+      )}
     </View>
   );
 };

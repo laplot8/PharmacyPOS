@@ -131,6 +131,7 @@ export const BatchSelectModal: React.FC<BatchSelectModalProps> = ({
             <Pressable
               onPress={() => setQty((q) => Math.max(1, q - 1))}
               style={styles.stepBtn}
+              hitSlop={4}
               accessibilityRole="button"
               accessibilityLabel="Decrease quantity"
             >
@@ -140,6 +141,7 @@ export const BatchSelectModal: React.FC<BatchSelectModalProps> = ({
             <Pressable
               onPress={() => setQty((q) => Math.min(selected.quantity, q + 1))}
               style={styles.stepBtn}
+              hitSlop={4}
               accessibilityRole="button"
               accessibilityLabel="Increase quantity"
             >

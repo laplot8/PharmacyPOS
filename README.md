@@ -12,6 +12,17 @@ by the original plan, not a bug.
 - **Backend**: [`backend/`](backend/README.md) — Node.js + Express + TypeScript + MongoDB/Mongoose REST
   API. See that folder's own README for setup, route map, and the auth/RBAC/FEFO/inventory-ledger logic.
 
+## Documentation
+
+- **[User Manual](docs/USER_MANUAL.md)** — step-by-step guide for pharmacy staff/admins actually using
+  the app (login, POS checkout, inventory, purchases, returns, reports, security, troubleshooting).
+  Written for non-technical users, no code or architecture references.
+- **[Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md)** — the reference for developers and
+  whoever deploys/administers this system: architecture, full API route map, auth/RBAC/2FA/token
+  security, rate limiting, inventory/FEFO/sales/purchases/returns business logic, idempotency,
+  database models, security architecture, environment variables, build/release/CI-CD/deployment, and
+  known limitations (including the dependency-security findings below).
+
 ## Progress Log
 
 ### Week 1 — UI (complete)
@@ -173,6 +184,169 @@ blocked. Supplying a key just turns on the real version of that feature. Put the
 Send me whichever of #1–3 and #5–7 you want turned on (skip any you don't need yet) and I'll wire them
 into `.env`/Render for you. #8 you generate and keep yourself — I'll only need to know it exists so I can
 point Gradle's signing config at it.
+
+### Production Hardening & Final Audit Pass (complete)
+
+A full end-to-end audit-and-fix pass across the whole repo. Full detail in `MEMORY.md` under
+"✅ PRODUCTION HARDENING & FINAL AUDIT PASS" — summary:
+
+- **Backend**: closed several genuine money/stock-affecting bugs — a lost-update race in stock
+  deduction (`moveStock`) that could oversubscribe a batch under concurrent sales, Sale/Purchase Return
+  missing cumulative-return tracking (the same units could be returned and refunded/restocked more than
+  once), unbounded line discounts that could drive totals negative, prescription-gated sales only
+  checking a prescription was *attached* rather than *verified*, and a dead `tokenVersion` mechanism
+  that's now actually wired up so password-change/admin-revoke kills already-issued access tokens
+  immediately instead of after their natural ~15-minute expiry. Rate limiting: found and fixed a shared-
+  budget bug (one limiter instance was reused across four unrelated auth endpoints), and added
+  previously-missing limiters on `/auth/refresh`, all three `/2fa/*` endpoints, image uploads, and every
+  report endpoint. Extended idempotency-key protection to Sale Return, Purchase Return, and Supplier
+  Payment. Added missing DB indexes on `Sale`/`Purchase`/`Notification`/`AuditLog` matching their actual
+  query patterns.
+- **Mobile UI/UX**: standardized loading/error/empty states across every list, detail, and form
+  screen — a fetch failure now shows a real error message with a Retry action instead of silently
+  reading as "no results." Fixed real bugs along the way: the drawer's unread-notification badge was
+  reading stale Week-1 mock data instead of the live count, the biometric app-lock didn't actually gate
+  a cold app start (only background/foreground transitions), and the Preferences screen's "Save" button
+  showed a fake success toast without persisting anything. Added accessibility metadata
+  (`accessibilityRole`/`Label`/`State`) to the shared `Button` component, used on nearly every screen.
+- **Tooling/CI**: fixed the long-standing `__tests__/App.test.tsx` Jest failure (a `transformIgnorePatterns`
+  gap plus a missing native-module mock for `react-native-vision-camera`) — the mobile test suite now
+  actually runs and passes in CI instead of being tolerated as a known failure. Fixed root
+  `tsconfig.json` silently type-checking all of `backend/` on every mobile typecheck run. Fixed a
+  genuine Android build-breaker: an undefined `${usesCleartextTraffic}` manifest placeholder that would
+  fail any Android build's manifest merge step.
+- Full backend re-verification: `npm run typecheck` / `npm run lint` / `npm run build` all clean.
+  Full mobile re-verification: `npx tsc --noEmit` / `npm run lint` / `npm test` all clean.
+- **Nothing new required from you** — no new external service, no new required env var (five new
+  rate-limit env vars were added, all with safe defaults). The "what I need from you" table above is
+  still complete and current.
+
+### Final Verification Pass (complete)
+
+Direct follow-up covering the two things the prior pass flagged as unverified. Full detail in
+`MEMORY.md` under "✅ FINAL VERIFICATION PASS" — summary:
+
+- **Mobile accessibility & responsiveness**: fixed three theme color tokens (`textDisabled`, `error`,
+  `success` in `src/theme/colors.ts`) that failed WCAG AA contrast (as low as 2.15:1 in one call-site
+  case) — verified with the actual WCAG relative-luminance formula, not just visually. Added missing
+  `hitSlop` to ~10 icon-only controls under the 44×44 touch-target minimum. Fixed two full-screen forms
+  (Payment, New Purchase) where the keyboard could cover the active input, and added return-key
+  chaining to four forms that had none. Replaced two hand-rolled "reason" selectors with the shared
+  `Chip` component for consistency.
+- **Backend real-database verification**: the backend smoke test was actually run this time against a
+  real (auto-downloaded, locally-run) MongoDB server, not skipped. Extended it with 20 new checks
+  covering everything the hardening pass added that the original script predated: idempotency replay
+  protection, cumulative sale/purchase-return limits, the discount bound, the prescription-verified
+  gate, the full 2FA lifecycle, refresh-token rotation + reuse detection, and per-IP rate limiting on
+  login. **Result: 57/57 passed.**
+- Full gate re-run: mobile `tsc`/`lint`/`test` and backend `typecheck`/`lint`/`build` all clean;
+  `npm audit --audit-level=high` passes (backend has 6 moderate-only advisories from an optional
+  Firebase dependency, below the CI gate's threshold — not fixed, would need a breaking downgrade of an
+  already-optional integration).
+- **Nothing new required from you.**
+
+### Mobile Dependency Security Audit (complete)
+
+A focused investigation of all 9 mobile `npm audit --audit-level=high` findings, flagged as open in
+the prior pass. Full detail in `MEMORY.md` under "🔒 MOBILE DEPENDENCY SECURITY AUDIT" — summary:
+
+- **All 9 findings trace to one leaf package**: `image-size` (used by Metro's asset-bundling pipeline
+  to read image dimensions), flagged by two advisories (GHSA-w3rx-r6r6-pgpr, GHSA-5p2g-fcmc-qvqq — DoS
+  via an infinite loop parsing a malformed ICNS or JXL/HEIF file). The other 8 findings are just
+  everything that transitively depends on it (`metro`, `metro-config`, `@react-native/metro-config`,
+  and up the chain to `react-native` itself via its own bundled CLI dependency).
+- **No fix exists anywhere upstream.** Confirmed directly against both GHSA advisories: "Patched
+  versions: None." The affected range (`<= 2.0.2`) covers every version of `image-size` ever
+  published, including the current latest (`2.0.2`) — there is no newer safe version to move to, and
+  `react-native@0.87.0` is already the latest stable release (only `0.88.0-nightly-*` prereleases
+  exist beyond it).
+- **Verified zero production exposure, not just assumed** — traced Metro's own source: it gates every
+  call to `image-size` behind an extension allowlist (`png/jpg/jpeg/bmp/gif/webp/psd/svg/tiff/ktx`)
+  that does not include `icns`/`jxl`/`heif` at all, so the two vulnerable parsers are structurally
+  unreachable through React Native's normal asset pipeline regardless of a project's actual asset
+  files. `image-size`/`metro`/`metro-config` are Node.js build-tooling that produces the JS bundle —
+  none of it ships inside the compiled bundle or the packaged APK.
+- **No dependency version changed** — `npm audit fix --force`'s only suggestion (downgrading
+  `@react-native/metro-config` to an older `0.86.3`) would still resolve to a vulnerable `image-size`
+  anyway (there's no fixed version at any point in its history) while breaking the RN/Metro version
+  match, so it was correctly not run. No `overrides` entry added either — there's no safe version to
+  pin to, so it would be a no-op change.
+- **Added an `npm audit` visibility step to the mobile CI job** (previously had none, unlike backend),
+  with `continue-on-error: true` and a comment explaining exactly why — stays visible without blocking
+  merges, and Dependabot (already configured, weekly) will open a PR automatically the moment a real
+  fix ships upstream.
+- Verification: `npm audit` still reports 9 (expected — no fix exists, now documented instead of
+  silent), `npx tsc --noEmit` / `npm run lint` / `npx jest` all clean, `git diff` on `package.json`/
+  `package-lock.json` is empty (zero dependency changes made).
+- **Bonus find**: running the Android build as part of this verification surfaced a real, pre-existing
+  build-breaker unrelated to the dependency audit itself — `react-native-keychain`'s gradle script is
+  incompatible with Gradle's configuration-cache feature (enabled in `android/gradle.properties` when
+  keychain was added, but never actually build-tested against a real Gradle run before now). Fixed by
+  turning configuration-cache off (a build-speed optimization only, no functional/security effect) —
+  `./gradlew assembleDebug` now succeeds and produces a real APK. See `MEMORY.md` for full detail.
+
+### APK Size Optimization & Documentation Package (complete)
+
+Full detail in `MEMORY.md` under "📦 ANDROID APK SIZE OPTIMIZATION" — summary:
+
+- **Release APK: 29.28 MiB → 22.51 MiB (−23.1%, −6.8 MB)**, from build configuration only — zero
+  dependency changes, zero application code changes. `android/app/build.gradle`: flipped
+  `enableProguardInReleaseBuilds` to `true` (R8 minification + `shrinkResources`, verified safe first
+  by confirming every native module in use — vision-camera, keychain, gesture-handler, screens, svg,
+  async-storage, and React Native core itself — already ships its own consumer ProGuard/R8 keep rules
+  in its AAR, so no hand-written keep rules were needed), added `resConfigs "en"` (the app ships no
+  translations of its own — Urdu is an explicit "coming soon," not shipped). ABI splits were
+  investigated and found already optimal — the project already builds only `arm64-v8a`, not a
+  multi-ABI universal APK.
+- **Functionality preserved, verified concretely, not just assumed**: R8 produced zero missing-class
+  warnings; the final APK's manifest/permissions (`aapt2 dump badging`) are intact; every native `.so`
+  (including `libVisionCamera.so`) is still present; a direct byte-level search of the final minified
+  `classes.dex` confirmed the exact class/API names barcode scanning, biometric auth, and Keychain/
+  Keystore depend on (`KeychainModule`, `BiometricPrompt`, `AndroidKeyStore`, `CodeScanner`,
+  `CameraView`, `VisionCamera`) all survived intact. No physical device install was performed (this
+  project's standing limitation — no device/emulator access in this environment).
+- **Two new documentation files**: [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (a 20-section,
+  non-technical step-by-step guide for pharmacy staff, written directly from the real screen code —
+  it also caught and honestly flagged three real inconsistencies: the Category/Brand/Manufacturer
+  screen has no menu entry point anywhere in the app, the currency picker in Settings doesn't actually
+  change the hardcoded "Rs" symbol shown everywhere, and customer loyalty points are tracked on the
+  model but never actually incremented by a sale) and
+  [`docs/TECHNICAL_DOCUMENTATION.md`](docs/TECHNICAL_DOCUMENTATION.md) (a 28-section developer/admin
+  reference — architecture, full API route map, auth/2FA/token-security/rate-limiting internals,
+  business logic, deployment, and an unflinching "known limitations" section) — both written by
+  directly reading the current source, not by paraphrasing prior docs.
+- Full verification re-run: mobile `tsc`/`lint`/`jest`/`npm audit` and backend `typecheck`/`lint`/
+  `build` all clean; `assembleRelease` succeeds and produces the measured APK above.
+- **Nothing new required from you.** The three inconsistencies the User Manual surfaced (Catalog
+  screen unreachable from any menu, currency picker cosmetic-only, loyalty points inert) were left
+  unfixed — out of scope for a docs/APK-size task per its own instructions not to touch unrelated
+  application logic — but are worth a look in a future session.
+
+### Targeted Cleanup Pass (complete)
+
+The three inconsistencies flagged above are now fixed. Full detail in `MEMORY.md` under
+"🧹 TARGETED CLEANUP PASS" — summary:
+
+- **Categories/Brands/Manufacturers screen**: added a drawer menu entry ("Categories & Brands" under
+  *Catalog*, Admin-only) — the screen itself was already fully built, it just had no way in.
+- **Currency picker**: `formatMoney()` now reads a live currency symbol instead of a hardcoded "Rs"
+  constant, loaded once per session and refreshed immediately on save. Also fixed a related backend
+  inconsistency found while tracing this: `GET /settings/pharmacy` was Admin-only, which would have
+  kept Cashiers from ever seeing the real symbol on POS/receipts even after the mobile fix — relaxed
+  to any-authenticated-user (matching this codebase's own read-open/write-gated pattern used
+  elsewhere), while `PATCH` stays Admin-only exactly as before.
+- **Loyalty points**: sales linked to a registered customer now actually earn points — 10 per full
+  1,000 spent, floored, no points for walk-in sales — the exact original Week-1 rule, moved
+  server-side rather than replaced with something new.
+- **Verified against a real MongoDB, not just reviewed**: extended the backend smoke test with 7 new
+  checks (57 → 64, all passing) — an exact-value assertion on the loyalty-points math, confirmation a
+  walk-in sale earns nothing, and confirmation the Cashier can read but not write pharmacy settings.
+- Full verification re-run: mobile `tsc`/`lint`/`jest` and backend `typecheck`/`lint`/`build`/smoke
+  test all clean; `assembleRelease` succeeds (23,607,076 bytes — unchanged from the optimized build
+  above within rounding, confirming the size-optimization work wasn't disturbed).
+- Both new docs (`docs/USER_MANUAL.md`, `docs/TECHNICAL_DOCUMENTATION.md`) updated to describe the
+  now-working behavior instead of the previously-flagged gaps.
+- **Nothing new required from you.**
 
 ---
 

@@ -37,7 +37,7 @@ export const SaleDetailScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'SaleDetail'>>();
 
-  const { data, loading, error } = useApi(async () => {
+  const { data, loading, error, reload } = useApi(async () => {
     const [sale, pharmacy] = await Promise.all([getSale(route.params.id), getPharmacyInfo()]);
     return { sale, pharmacy };
   }, [route.params.id]);
@@ -54,7 +54,13 @@ export const SaleDetailScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Sale" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'Sale not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load sale" : 'Sale not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }

@@ -35,7 +35,7 @@ export const SalesListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [range, setRange] = useState<'all' | 'today' | '7d'>('7d');
 
-  const { data, loading } = useApi(async () => {
+  const { data, loading, error, reload } = useApi(async () => {
     const now = new Date();
     let from: string | undefined;
     if (range === 'today') {
@@ -95,36 +95,46 @@ export const SalesListScreen: React.FC = () => {
           {user?.role === 'cashier' ? <Chip label="My Sales" selected onPress={() => undefined} /> : null}
         </View>
       </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(s) => s.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: s }) => {
-          const primaryPayment = s.payments[0];
-          return (
-            <Pressable onPress={() => navigation.navigate('SaleDetail', { id: s.id })} accessibilityRole="button">
-              <Card style={styles.row}>
-                <View style={[styles.rowIcon, { backgroundColor: c.primaryLight }]}>
-                  <Icon name={METHOD_ICON[primaryPayment?.method ?? 'cash']} size={17} color={c.primary} />
-                </View>
-                <View style={styles.rowTexts}>
-                  <View style={styles.titleRow}>
-                    <Text style={[styles.rowTitle, { color: c.text }]}>{s.invoiceNo}</Text>
-                    <StatusPill status={TONE[s.status]} label={s.status === 'completed' ? 'Completed' : s.status === 'refunded' ? 'Refunded' : 'Part Refund'} />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load sales"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(s) => s.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: s }) => {
+            const primaryPayment = s.payments[0];
+            return (
+              <Pressable onPress={() => navigation.navigate('SaleDetail', { id: s.id })} accessibilityRole="button">
+                <Card style={styles.row}>
+                  <View style={[styles.rowIcon, { backgroundColor: c.primaryLight }]}>
+                    <Icon name={METHOD_ICON[primaryPayment?.method ?? 'cash']} size={17} color={c.primary} />
                   </View>
-                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                    {s.customerName ?? 'Walk-in'} · {s.items.length} items · {timeAgo(s.at)}
-                  </Text>
-                </View>
-                <Text style={[styles.total, { color: c.text }]}>{formatMoney(s.total)}</Text>
-              </Card>
-            </Pressable>
-          );
-        }}
-        ListEmptyComponent={
-          <EmptyState icon="receipt" title="No sales in this period" message="Completed invoices will appear here." />
-        }
-      />
+                  <View style={styles.rowTexts}>
+                    <View style={styles.titleRow}>
+                      <Text style={[styles.rowTitle, { color: c.text }]}>{s.invoiceNo}</Text>
+                      <StatusPill status={TONE[s.status]} label={s.status === 'completed' ? 'Completed' : s.status === 'refunded' ? 'Refunded' : 'Part Refund'} />
+                    </View>
+                    <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                      {s.customerName ?? 'Walk-in'} · {s.items.length} items · {timeAgo(s.at)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.total, { color: c.text }]}>{formatMoney(s.total)}</Text>
+                </Card>
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            <EmptyState icon="receipt" title="No sales in this period" message="Completed invoices will appear here." />
+          }
+        />
+      )}
     </View>
   );
 };

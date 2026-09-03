@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInputInstance, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -51,6 +51,8 @@ export const SupplierProfileScreen: React.FC = () => {
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
+  const referenceRef = useRef<TextInputInstance>(null);
+  const noteRef = useRef<TextInputInstance>(null);
 
   const { data, loading, error: loadError, reload } = useApi(() => loadSupplierProfile(route.params.id), [route.params.id]);
 
@@ -66,7 +68,13 @@ export const SupplierProfileScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Supplier" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={loadError ?? 'Supplier not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={loadError ? "Couldn't load supplier" : 'Supplier not found'}
+          message={loadError ?? undefined}
+          onAction={loadError ? reload : () => navigation.goBack()}
+          actionLabel={loadError ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }
@@ -118,6 +126,7 @@ export const SupplierProfileScreen: React.FC = () => {
           <Pressable
             style={[styles.editBtn, { borderColor: c.border }]}
             onPress={() => navigation.navigate('SupplierForm', { id: supplier.id })}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel="Edit supplier"
           >
@@ -270,6 +279,8 @@ export const SupplierProfileScreen: React.FC = () => {
           keyboardType="decimal-pad"
           placeholder="0.00"
           error={error}
+          returnKeyType="next"
+          onSubmitEditing={() => referenceRef.current?.focus()}
         />
         <Text style={[styles.fieldLabel, { color: c.text }]}>Payment Method</Text>
         <View style={styles.chips}>
@@ -279,12 +290,23 @@ export const SupplierProfileScreen: React.FC = () => {
         </View>
         <View style={styles.gap} />
         <Input
+          ref={referenceRef}
           label="Reference"
           value={reference}
           onChangeText={setReference}
           placeholder="Cheque / IBFT / TT no."
+          returnKeyType="next"
+          onSubmitEditing={() => noteRef.current?.focus()}
         />
-        <Input label="Note" value={note} onChangeText={setNote} placeholder="Optional note" />
+        <Input
+          ref={noteRef}
+          label="Note"
+          value={note}
+          onChangeText={setNote}
+          placeholder="Optional note"
+          returnKeyType="done"
+          onSubmitEditing={submitPayment}
+        />
         <View style={styles.modalActions}>
           <Button title="Save Payment" onPress={submitPayment} loading={saving} />
           <Button title="Cancel" variant="ghost" onPress={() => setPayOpen(false)} disabled={saving} />

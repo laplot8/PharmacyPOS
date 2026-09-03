@@ -70,8 +70,20 @@ jobs:
 
       - name: Unit tests
         run: npm test -- --ci --watchAll=false
-        continue-on-error: true # see MEMORY.md — a pre-existing Jest/Babel gap (RN Navigation ESM
-        # transform) fails this suite independent of any app-code change; tracked, not yet fixed.
+
+      - name: npm audit (fail on high/critical)
+        run: npm audit --audit-level=high
+        # As of this writing, `npm audit` reports 9 high-severity findings that all trace to one
+        # unpatched leaf package (image-size, via Metro's asset pipeline) with no fixed version
+        # available upstream (GHSA-w3rx-r6r6-pgpr / GHSA-5p2g-fcmc-qvqq — "Patched versions: None").
+        # It's Metro/CLI build tooling only (never bundled into the compiled JS/APK), and Metro's own
+        # `isAssetTypeAnImage()` allowlist (png/jpg/jpeg/bmp/gif/webp/psd/svg/tiff/ktx) never reaches
+        # the vulnerable ICNS/JXL/HEIF parsers regardless of project assets. See MEMORY.md's
+        # "Mobile dependency security audit" section. continue-on-error so this stays visible without
+        # blocking merges on an upstream issue nobody here can fix; remove the ignore once a patched
+        # image-size (or a metro release that drops/replaces it) ships — Dependabot is already
+        # configured to open a PR for that automatically.
+        continue-on-error: true
 
   docker-build:
     name: Backend Docker image builds

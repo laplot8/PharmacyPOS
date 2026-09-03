@@ -9,6 +9,7 @@ import { Icon } from '../../components/Icon';
 import { Chip } from '../../components/Chip';
 import { SearchInput } from '../../components/SearchInput';
 import { StatusPill } from '../../components/StatusPill';
+import { EmptyState } from '../../components/EmptyState';
 import { FAB } from '../../components/FAB';
 import { useAuth } from '../../auth/AuthContext';
 import { MainStackParamList } from '../../navigation/types';
@@ -39,7 +40,7 @@ export const MedicineListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState('all');
 
-  const { data, loading, error } = useApi(loadMedicineList);
+  const { data, loading, error, reload } = useApi(loadMedicineList);
 
   const filtered = useMemo(() => {
     if (!data) return [];
@@ -80,7 +81,13 @@ export const MedicineListScreen: React.FC = () => {
       </View>
 
       {error && !data ? (
-        <Text style={[styles.empty, { color: c.error }]}>{error}</Text>
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load medicines"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
       ) : (
         <FlatList
           data={filtered}
@@ -123,7 +130,7 @@ export const MedicineListScreen: React.FC = () => {
             );
           }}
           ListEmptyComponent={
-            <Text style={[styles.empty, { color: c.textSecondary }]}>No medicines match your search.</Text>
+            <EmptyState icon="pharmacy" title="No matches" message="No medicines match your search." />
           }
         />
       )}

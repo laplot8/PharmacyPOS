@@ -31,7 +31,7 @@ export const PrescriptionListScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const [filter, setFilter] = useState<'all' | PrescriptionStatus>('all');
 
-  const { data, loading } = useApi(async () => {
+  const { data, loading, error, reload } = useApi(async () => {
     const [prescriptions, notifs] = await Promise.all([
       listPrescriptions(filter === 'all' ? undefined : { status: filter }),
       listNotifications(true),
@@ -65,34 +65,44 @@ export const PrescriptionListScreen: React.FC = () => {
           <Chip label="Rejected" selected={filter === 'rejected'} onPress={() => setFilter('rejected')} />
         </View>
       </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(p) => p.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: p }) => (
-          <Pressable onPress={() => navigation.navigate('PrescriptionDetail', { id: p.id })} accessibilityRole="button">
-            <Card style={styles.row}>
-              <View style={[styles.rowIcon, { backgroundColor: c.infoLight }]}>
-                <Icon name="image" size={18} color={c.info} />
-              </View>
-              <View style={styles.rowTexts}>
-                <View style={styles.titleRow}>
-                  <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>
-                    {p.patientName}{p.doctor ? ` · ${p.doctor}` : ''}
-                  </Text>
-                  <StatusPill status={TONE[p.status]} label={p.status} />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load prescriptions"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(p) => p.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: p }) => (
+            <Pressable onPress={() => navigation.navigate('PrescriptionDetail', { id: p.id })} accessibilityRole="button">
+              <Card style={styles.row}>
+                <View style={[styles.rowIcon, { backgroundColor: c.infoLight }]}>
+                  <Icon name="image" size={18} color={c.info} />
                 </View>
-                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                  {formatDate(p.date)}
-                </Text>
-              </View>
-            </Card>
-          </Pressable>
-        )}
-        ListEmptyComponent={
-          <EmptyState icon="medical" title="No prescriptions" message="Add one manually to get started." />
-        }
-      />
+                <View style={styles.rowTexts}>
+                  <View style={styles.titleRow}>
+                    <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>
+                      {p.patientName}{p.doctor ? ` · ${p.doctor}` : ''}
+                    </Text>
+                    <StatusPill status={TONE[p.status]} label={p.status} />
+                  </View>
+                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                    {formatDate(p.date)}
+                  </Text>
+                </View>
+              </Card>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="medical" title="No prescriptions" message="Add one manually to get started." />
+          }
+        />
+      )}
       <FAB onPress={() => navigation.navigate('PrescriptionAdd')} icon="plus" label="New" />
     </View>
   );

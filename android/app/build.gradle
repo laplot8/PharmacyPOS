@@ -1,6 +1,7 @@
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
+apply plugin: "com.google.gms.google-services"
 
 /**
  * This is the configuration block to customize your React Native Android app.
@@ -56,8 +57,14 @@ react {
 
 /**
  * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ *
+ * Safe to enable: every native module this app uses (react-native core, vision-camera, keychain,
+ * gesture-handler, screens, svg, safe-area-context, async-storage) already ships its own consumer
+ * ProGuard/R8 keep rules bundled in its AAR (verified — `mergeReleaseConsumerProguardFiles` picks
+ * them all up automatically), so enabling R8 doesn't require hand-writing keep rules for any of
+ * them. `app/proguard-rules.pro` stays the place for anything genuinely app-specific found later.
  */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -89,6 +96,12 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        // The app itself ships no translated strings (Settings > Preferences' language picker is
+        // English-only today — Urdu is an explicit "coming soon", not a shipped locale), so bundled
+        // dependencies' (AndroidX, etc.) translated string resources for every other locale are dead
+        // weight. This only trims resource-table entries, not app behavior — it has no effect on
+        // device locale/date formatting, which Android's OS layer handles independent of this.
+        resConfigs "en"
     }
     signingConfigs {
         debug {
@@ -101,13 +114,22 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            // Dev backend (src/api/config.ts's API_BASE_URL) is a plain-HTTP LAN IP, not HTTPS —
+            // debug builds must allow cleartext traffic or every API call fails on a real device.
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
         }
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
             signingConfig signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
+            // Only valid alongside minifyEnabled — drops resources R8's usage analysis proves
+            // nothing in the (now dead-code-stripped) app or its dependencies references.
+            shrinkResources enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // Production backend (Render) is HTTPS-only — no reason for a release build to ever
+            // allow plaintext HTTP.
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
         }
     }
 }

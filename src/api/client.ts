@@ -9,6 +9,16 @@ export class ApiError extends Error {
   }
 }
 
+let activeOrganizationId: string | null = null;
+
+export function setActiveOrganizationId(orgId: string | null): void {
+  activeOrganizationId = orgId;
+}
+
+export function getActiveOrganizationId(): string | null {
+  return activeOrganizationId;
+}
+
 /** Set by AuthContext so the client can force a sign-out when the refresh token itself is invalid/expired. */
 let onSessionExpired: (() => void) | null = null;
 export function registerSessionExpiredHandler(handler: () => void): void {
@@ -74,6 +84,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const { method = 'GET', body, query, skipAuth, _isRetry } = options;
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (activeOrganizationId) {
+    headers['X-Organization-Id'] = activeOrganizationId;
+  }
   if (!skipAuth) {
     const token = await getAccessToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -138,6 +151,9 @@ export interface ListMeta {
 export async function apiRequestWithMeta<T>(path: string, options: RequestOptions = {}): Promise<{ data: T; meta: ListMeta }> {
   const { method = 'GET', body, query } = options;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (activeOrganizationId) {
+    headers['X-Organization-Id'] = activeOrganizationId;
+  }
   const token = await getAccessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 

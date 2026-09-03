@@ -33,7 +33,7 @@ export const ReportDetailScreen: React.FC = () => {
   const route = useRoute<RouteProp<MainStackParamList, 'ReportDetail'>>();
   const toast = useToast();
   const [period, setPeriod] = useState('week');
-  const { data: report, loading, error } = useApi(() => buildReportDef(route.params.reportId, period), [route.params.reportId, period]);
+  const { data: report, loading, error, reload } = useApi(() => buildReportDef(route.params.reportId, period), [route.params.reportId, period]);
 
   if (loading && !report) {
     return (
@@ -47,7 +47,13 @@ export const ReportDetailScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Report" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'Report not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load report" : 'Report not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }

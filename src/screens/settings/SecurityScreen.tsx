@@ -36,7 +36,7 @@ export const SecurityScreen: React.FC = () => {
   const { user } = useAuth();
   const toast = useToast();
 
-  const { data, loading, reload } = useApi(loadSecurityData);
+  const { data, loading, error, reload } = useApi(loadSecurityData);
 
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupStep, setSetupStep] = useState<'qr' | 'confirm'>('qr');
@@ -140,6 +140,11 @@ export const SecurityScreen: React.FC = () => {
           <SectionHeader title="Active Sessions" />
           {loading && !data ? (
             <ActivityIndicator color={c.primary} style={styles.loader} />
+          ) : error && !data ? (
+            <View style={styles.sessionError}>
+              <Text style={[styles.rowDesc, { color: c.error }]}>{error}</Text>
+              <Button title="Retry" variant="ghost" onPress={reload} />
+            </View>
           ) : (
             <>
               {(data?.sessions ?? []).map((s) => (
@@ -233,6 +238,11 @@ const styles = StyleSheet.create({
   content: {
     padding: 16,
     paddingBottom: 40,
+  },
+  sessionError: {
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
   },
   card: {
     padding: 16,

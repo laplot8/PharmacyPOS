@@ -7,6 +7,7 @@ import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
+import { Chip } from '../../components/Chip';
 import { SectionHeader } from '../../components/SectionHeader';
 import { SelectModal } from '../../components/SelectModal';
 import { Checkbox } from '../../components/Checkbox';
@@ -124,6 +125,7 @@ export const SaleReturnScreen: React.FC = () => {
                         }))
                       }
                       style={styles.qtyBtn}
+                      hitSlop={7}
                       accessibilityRole="button"
                       accessibilityLabel="Decrease return quantity"
                     >
@@ -138,6 +140,7 @@ export const SaleReturnScreen: React.FC = () => {
                         }))
                       }
                       style={styles.qtyBtn}
+                      hitSlop={7}
                       accessibilityRole="button"
                       accessibilityLabel="Increase return quantity"
                     >
@@ -153,15 +156,7 @@ export const SaleReturnScreen: React.FC = () => {
             <SectionHeader title="Reason" />
             <View style={styles.chips}>
               {REASONS.map((r) => (
-                <Pressable
-                  key={r}
-                  onPress={() => setReason(r)}
-                  style={[styles.reasonChip, { borderColor: reason === r ? c.primary : c.border, backgroundColor: reason === r ? c.primaryLight : c.surface }]}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: reason === r }}
-                >
-                  <Text style={[styles.reasonText, { color: reason === r ? c.primaryDark : c.textSecondary }]}>{r}</Text>
-                </Pressable>
+                <Chip key={r} label={r} selected={reason === r} onPress={() => setReason(r)} />
               ))}
             </View>
             <View style={styles.restockRow}>
@@ -282,16 +277,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-  },
-  reasonChip: {
-    borderWidth: 1.5,
-    borderRadius: 999,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  reasonText: {
-    fontSize: 12.5,
-    fontWeight: '600',
   },
   restockRow: {
     marginTop: 14,

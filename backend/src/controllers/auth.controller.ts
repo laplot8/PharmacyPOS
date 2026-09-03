@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { User, hashPassword } from '../models/User';
+import { OrganizationMember } from '../models/OrganizationMember';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
 import { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshToken, revokeAllUserTokens } from '../services/jwt.service';
@@ -12,24 +13,31 @@ import { logSecurityEvent } from '../models/SecurityEvent';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 
+// Trimmed + lowercased before the `.email()` format check so `findOne({ email })` in every handler
+// below always matches the same casing Mongoose normalizes to on save (User.email has
+// `lowercase: true`) — otherwise "Foo@Bar.com" would silently miss the "foo@bar.com" account, which
+// both breaks legitimate case-varied logins AND lets a per-account lockout be sidestepped (each
+// case variant reads as "no such account" instead of counting against the real account's attempts).
+const emailField = () => z.string().trim().toLowerCase().email();
+
 export const registerSchema = z.object({
   name: z.string().min(2).max(80),
-  email: z.string().email(),
+  email: emailField(),
   phone: z.string().min(7).max(20).optional(),
   password: strongPasswordSchema,
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
+  email: emailField(),
   password: z.string().min(1),
   /** Present only when the account has 2FA enabled and a first attempt returned `requiresTwoFactor`. */
   twoFactorCode: z.string().length(6).optional(),
 });
 
-export const forgotPasswordSchema = z.object({ email: z.string().email() });
-export const verifyOtpSchema = z.object({ email: z.string().email(), code: z.string().length(6) });
+export const forgotPasswordSchema = z.object({ email: emailField() });
+export const verifyOtpSchema = z.object({ email: emailField(), code: z.string().length(6) });
 export const resetPasswordSchema = z.object({
-  email: z.string().email(),
+  email: emailField(),
   code: z.string().length(6),
   newPassword: strongPasswordSchema,
 });
@@ -47,10 +55,15 @@ function clientUa(req: Request): string {
   return req.headers['user-agent'] ?? 'unknown';
 }
 
-async function issueTokenPair(user: { _id: unknown; role: 'admin' | 'cashier' }, req: Request) {
-  const accessToken = signAccessToken({ sub: String(user._id), role: user.role });
+async function issueTokenPair(
+  user: { _id: unknown; role: any; tokenVersion: number; defaultOrganizationId?: any },
+  req: Request,
+  orgId?: string,
+) {
+  const activeOrgId = orgId || (user.defaultOrganizationId ? String(user.defaultOrganizationId) : undefined);
+  const accessToken = signAccessToken({ sub: String(user._id), role: user.role, tv: user.tokenVersion, orgId: activeOrgId });
   const refreshToken = await issueRefreshToken({ userId: String(user._id), userAgent: clientUa(req), ip: clientIp(req) });
-  return { accessToken, refreshToken };
+  return { accessToken, refreshToken, activeOrgId };
 }
 
 function publicUser(user: {
@@ -59,6 +72,8 @@ function publicUser(user: {
   email: string;
   phone?: string;
   role: string;
+  isSuperAdmin?: boolean;
+  defaultOrganizationId?: unknown;
   avatarUrl?: string;
   twoFactorEnabled?: boolean;
 }) {
@@ -68,15 +83,13 @@ function publicUser(user: {
     email: user.email,
     phone: user.phone,
     role: user.role,
+    isSuperAdmin: Boolean(user.isSuperAdmin),
+    defaultOrganizationId: user.defaultOrganizationId ? String(user.defaultOrganizationId) : undefined,
     avatarUrl: user.avatarUrl,
     twoFactorEnabled: Boolean(user.twoFactorEnabled),
   };
 }
 
-/**
- * Self-registration always creates a Cashier — an Admin must promote a user
- * to Admin afterwards via the User Management API. See MEMORY.md "RBAC" note.
- */
 export const register = asyncHandler(async (req: Request, res: Response) => {
   const { name, email, phone, password } = req.body as z.infer<typeof registerSchema>;
 
@@ -87,15 +100,9 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
   const user = await User.create({ name, email, phone, passwordHash, role: 'cashier', lastPasswordChangeAt: new Date() });
 
   const tokens = await issueTokenPair(user, req);
-  res.status(201).json({ success: true, data: { user: publicUser(user), ...tokens } });
+  res.status(201).json({ success: true, data: { user: publicUser(user), ...tokens, organizations: [] } });
 });
 
-/**
- * Login, with brute-force account lockout: `env.loginMaxAttempts` consecutive failures locks the
- * account for `env.loginLockMinutes`. A successful login resets the counter. Lockout state lives on
- * the user document (not Redis) — fine at this scale, and it means the lockout survives a restart
- * without needing a separate cache service.
- */
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const { email, password, twoFactorCode } = req.body as z.infer<typeof loginSchema>;
   const ip = clientIp(req);
@@ -147,8 +154,24 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   await user.save();
   await logSecurityEvent({ type: 'login_success', userId: user._id, email, ip, userAgent });
 
-  const tokens = await issueTokenPair(user, req);
-  res.json({ success: true, data: { user: publicUser(user), ...tokens } });
+  const memberships = await OrganizationMember.find({ userId: user._id, status: 'active' }).populate('organizationId');
+
+  let activeOrgId = user.defaultOrganizationId ? String(user.defaultOrganizationId) : undefined;
+  if (!activeOrgId && memberships.length > 0) {
+    const firstOrg = memberships[0].organizationId as any;
+    if (firstOrg?._id) activeOrgId = String(firstOrg._id);
+  }
+
+  const tokens = await issueTokenPair(user, req, activeOrgId);
+
+  res.json({
+    success: true,
+    data: {
+      user: publicUser(user),
+      ...tokens,
+      organizations: memberships.map((m) => m.organizationId),
+    },
+  });
 });
 
 export const refresh = asyncHandler(async (req: Request, res: Response) => {
@@ -158,7 +181,7 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
   const user = await User.findById(rotated.userId);
   if (!user || !user.isActive) throw new AppError('Invalid or expired refresh token', 401);
 
-  const accessToken = signAccessToken({ sub: String(user._id), role: user.role });
+  const accessToken = signAccessToken({ sub: String(user._id), role: user.role, tv: user.tokenVersion });
   res.json({ success: true, data: { accessToken, refreshToken: rotated.refreshToken } });
 });
 

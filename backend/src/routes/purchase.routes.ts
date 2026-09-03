@@ -15,6 +15,6 @@ router.post('/:id/receive', ctrl.receivePurchase);
 router.post('/:id/cancel', ctrl.cancelPurchase);
 
 router.get('/returns/list', ctrl.listPurchaseReturns);
-router.post('/returns', validateBody(ctrl.createPurchaseReturnSchema), ctrl.createPurchaseReturn);
+router.post('/returns', idempotent('purchases.return'), validateBody(ctrl.createPurchaseReturnSchema), ctrl.createPurchaseReturn);
 
 export default router;

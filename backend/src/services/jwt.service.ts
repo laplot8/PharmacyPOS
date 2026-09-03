@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import { env } from '../config/env';
 import { Role } from '../models/Permission';
 import { RefreshToken } from '../models/RefreshToken';
+import { User } from '../models/User';
 import { AppError } from '../utils/AppError';
 import { logger } from '../config/logger';
 
@@ -12,6 +13,8 @@ export interface AccessTokenPayload {
   role: Role;
   /** Bumped whenever every session for a user must die (password change, admin revoke). */
   tv?: number;
+  /** Active organization ID context for tenant isolation. */
+  orgId?: string;
 }
 
 interface RefreshTokenPayload {
@@ -153,13 +156,25 @@ export async function revokeRefreshToken(token: string, reason: RefreshTokenDocR
 
 type RefreshTokenDocReason = 'rotated' | 'reuse_detected' | 'logout' | 'password_changed' | 'admin_revoked';
 
-/** Kills every active session for a user — used on password change and admin deactivation. */
+/**
+ * Kills every active session for a user — used on password change and admin deactivation.
+ *
+ * Revoking the refresh tokens alone only blocks *future* `/auth/refresh` calls — any access token
+ * already issued stays valid until its own short expiry (default 15m). Bumping `tokenVersion` closes
+ * that window: every access token embeds the `tv` it was signed with (see issueTokenPair/refresh),
+ * and `requireAuth` rejects a token whose `tv` no longer matches the user's current tokenVersion, so
+ * a stolen/compromised access token stops working on its very next request instead of waiting out
+ * its natural expiry.
+ */
 export async function revokeAllUserTokens(
   userId: Types.ObjectId | string,
   reason: RefreshTokenDocReason,
 ): Promise<void> {
-  await RefreshToken.updateMany(
-    { userId, revokedAt: { $exists: false } },
-    { $set: { revokedAt: new Date(), revokedReason: reason } },
-  );
+  await Promise.all([
+    RefreshToken.updateMany(
+      { userId, revokedAt: { $exists: false } },
+      { $set: { revokedAt: new Date(), revokedReason: reason } },
+    ),
+    User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } }),
+  ]);
 }

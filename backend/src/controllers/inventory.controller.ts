@@ -1,14 +1,18 @@
 import { Request, Response } from 'express';
+import { Types } from 'mongoose';
 import { Batch } from '../models/Batch';
 import { Medicine } from '../models/Medicine';
 import { InventoryTransaction } from '../models/InventoryTransaction';
 import { asyncHandler } from '../utils/asyncHandler';
 import { PharmacySettings } from '../models/Settings';
+import { AppError } from '../utils/AppError';
 
-/** Aggregate stock-on-hand + valuation per medicine — the "Inventory Overview" screen's data source. */
-export const inventoryOverview = asyncHandler(async (_req: Request, res: Response) => {
+export const inventoryOverview = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const rows = await Batch.aggregate([
-    { $match: { status: 'active' } },
+    { $match: { organizationId: new Types.ObjectId(String(orgId)), status: 'active' } },
     {
       $group: {
         _id: '$medicineId',
@@ -45,8 +49,11 @@ export const inventoryOverview = asyncHandler(async (_req: Request, res: Respons
 });
 
 export const inventoryTransactions = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { medicineId, batchId, type, page = '1', limit = '30' } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (medicineId) filter.medicineId = medicineId;
   if (batchId) filter.batchId = batchId;
   if (type) filter.type = type;
@@ -67,32 +74,41 @@ export const inventoryTransactions = asyncHandler(async (req: Request, res: Resp
   res.json({ success: true, data: items, meta: { page: pageNum, limit: limitNum, total } });
 });
 
-export const expiredBatches = asyncHandler(async (_req: Request, res: Response) => {
-  const items = await Batch.find({ status: 'active', expiryDate: { $lte: new Date() } })
+export const expiredBatches = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const items = await Batch.find({ organizationId: orgId, status: 'active', expiryDate: { $lte: new Date() } })
     .populate('medicineId', 'name unit')
     .sort({ expiryDate: 1 });
   res.json({ success: true, data: items });
 });
 
 export const expiringSoonBatches = asyncHandler(async (req: Request, res: Response) => {
-  const settings = await PharmacySettings.findOne();
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const settings = await PharmacySettings.findOne({ organizationId: orgId });
   const days = Number((req.query.days as string) ?? settings?.expiryWarningDays ?? 90);
   const cutoff = new Date(Date.now() + days * 86_400_000);
 
-  const items = await Batch.find({ status: 'active', expiryDate: { $gt: new Date(), $lte: cutoff } })
+  const items = await Batch.find({ organizationId: orgId, status: 'active', expiryDate: { $gt: new Date(), $lte: cutoff } })
     .populate('medicineId', 'name unit')
     .sort({ expiryDate: 1 });
   res.json({ success: true, data: items, meta: { days } });
 });
 
-export const lowStockMedicines = asyncHandler(async (_req: Request, res: Response) => {
+export const lowStockMedicines = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const stockByMedicine = await Batch.aggregate([
-    { $match: { status: 'active' } },
+    { $match: { organizationId: new Types.ObjectId(String(orgId)), status: 'active' } },
     { $group: { _id: '$medicineId', totalStock: { $sum: '$quantityAvailable' } } },
   ]);
   const stockMap = new Map(stockByMedicine.map((r) => [String(r._id), r.totalStock]));
 
-  const medicines = await Medicine.find({ isActive: true });
+  const medicines = await Medicine.find({ organizationId: orgId, isActive: true });
   const lowStock = medicines
     .map((m) => ({
       medicineId: m._id,

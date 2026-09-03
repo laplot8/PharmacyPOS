@@ -77,6 +77,9 @@ export const Button: React.FC<ButtonProps> = ({
       onPressOut={() => animateTo(1)}
       disabled={disabled || loading}
       style={fullWidth && styles.full}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
       <Animated.View
         style={[

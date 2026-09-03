@@ -7,8 +7,10 @@ import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
+import { Chip } from '../../components/Chip';
 import { SectionHeader } from '../../components/SectionHeader';
 import { SelectModal } from '../../components/SelectModal';
+import { EmptyState } from '../../components/EmptyState';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
 import { formatDateTime, formatMoney } from '../../utils/format';
@@ -34,7 +36,7 @@ export const PurchaseReturnScreen: React.FC = () => {
   const route = useRoute<RouteProp<MainStackParamList, 'PurchaseReturn'>>();
   const toast = useToast();
 
-  const { data, loading, error } = useApiOnce(loadReturnData);
+  const { data, loading, error, reload } = useApiOnce(loadReturnData);
 
   const [pickerOpen, setPickerOpen] = useState(!route.params?.purchaseId);
   const [purchaseId, setPurchaseId] = useState(route.params?.purchaseId ?? '');
@@ -53,7 +55,7 @@ export const PurchaseReturnScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Purchase Return" onBack={() => navigation.goBack()} />
-        <Text style={[styles.placeholderText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load form" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }
@@ -130,6 +132,7 @@ export const PurchaseReturnScreen: React.FC = () => {
                     <Pressable
                       onPress={() => setSelected((prev) => ({ ...prev, [idx]: Math.max(0, (prev[idx] ?? 0) - 1) }))}
                       style={styles.qtyBtn}
+                      hitSlop={7}
                       accessibilityRole="button"
                       accessibilityLabel="Decrease"
                     >
@@ -139,6 +142,7 @@ export const PurchaseReturnScreen: React.FC = () => {
                     <Pressable
                       onPress={() => setSelected((prev) => ({ ...prev, [idx]: Math.min(item.qty, (prev[idx] ?? 0) + 1) }))}
                       style={styles.qtyBtn}
+                      hitSlop={7}
                       accessibilityRole="button"
                       accessibilityLabel="Increase"
                     >
@@ -154,14 +158,7 @@ export const PurchaseReturnScreen: React.FC = () => {
             <SectionHeader title="Reason" />
             <View style={styles.chips}>
               {REASONS.map((r) => (
-                <Pressable
-                  key={r}
-                  onPress={() => setReason(r)}
-                  style={[styles.reasonChip, { borderColor: reason === r ? c.primary : c.border, backgroundColor: reason === r ? c.primaryLight : c.surface }]}
-                  accessibilityRole="button"
-                >
-                  <Text style={[styles.reasonText, { color: reason === r ? c.primaryDark : c.textSecondary }]}>{r}</Text>
-                </Pressable>
+                <Chip key={r} label={r} selected={reason === r} onPress={() => setReason(r)} />
               ))}
             </View>
             <View style={styles.totalRow}>
@@ -270,16 +267,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
     marginBottom: 12,
-  },
-  reasonChip: {
-    borderWidth: 1.5,
-    borderRadius: 999,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  reasonText: {
-    fontSize: 12.5,
-    fontWeight: '600',
   },
   totalRow: {
     flexDirection: 'row',

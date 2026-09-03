@@ -20,6 +20,7 @@ export interface PaymentLineSub {
 export type SaleStatus = 'completed' | 'partially_returned' | 'refunded' | 'voided';
 
 export interface SaleDoc {
+  organizationId: Types.ObjectId;
   invoiceNo: string;
   cashierId: Types.ObjectId;
   customerId?: Types.ObjectId;
@@ -61,7 +62,8 @@ const paymentLineSchema = new Schema<PaymentLineSub>(
 
 const saleSchema = new Schema<SaleDoc>(
   {
-    invoiceNo: { type: String, required: true, unique: true, index: true },
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    invoiceNo: { type: String, required: true, index: true },
     cashierId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     prescriptionId: { type: Schema.Types.ObjectId, ref: 'Prescription' },
@@ -79,6 +81,9 @@ const saleSchema = new Schema<SaleDoc>(
   { timestamps: true },
 );
 
+saleSchema.index({ organizationId: 1, invoiceNo: 1 }, { unique: true });
+saleSchema.index({ organizationId: 1, createdAt: -1 });
+
 export const Sale = model<SaleDoc>('Sale', saleSchema);
 
 export interface SaleReturnItemSub {
@@ -91,6 +96,7 @@ export interface SaleReturnItemSub {
 }
 
 export interface SaleReturnDoc {
+  organizationId: Types.ObjectId;
   returnNo: string;
   saleId: Types.ObjectId;
   items: SaleReturnItemSub[];
@@ -113,7 +119,8 @@ const saleReturnItemSchema = new Schema<SaleReturnItemSub>(
 
 const saleReturnSchema = new Schema<SaleReturnDoc>(
   {
-    returnNo: { type: String, required: true, unique: true },
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    returnNo: { type: String, required: true },
     saleId: { type: Schema.Types.ObjectId, ref: 'Sale', required: true, index: true },
     items: [saleReturnItemSchema],
     totalRefund: { type: Number, required: true },
@@ -122,5 +129,7 @@ const saleReturnSchema = new Schema<SaleReturnDoc>(
   },
   { timestamps: true },
 );
+
+saleReturnSchema.index({ organizationId: 1, returnNo: 1 }, { unique: true });
 
 export const SaleReturn = model<SaleReturnDoc>('SaleReturn', saleReturnSchema);

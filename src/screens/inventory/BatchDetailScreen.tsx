@@ -90,7 +90,13 @@ export const BatchDetailScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Batch" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'Batch not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load batch" : 'Batch not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }
@@ -163,7 +169,7 @@ export const BatchDetailScreen: React.FC = () => {
           <DataRow
             label="Expiry Date"
             value={formatDate(batch.expiry)}
-            valueColor={days < 0 ? c.error : days <= 30 ? c.warning : c.text}
+            valueColor={days < 0 ? c.error : days <= 30 ? c.warningText : c.text}
           />
           <DataRow label="Supplier" value={supplierName ?? '—'} />
           <DataRow label="Purchase Price" value={formatMoney(batch.purchasePrice)} />

@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../../theme';
 import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
@@ -26,19 +27,63 @@ const LANGUAGES = [
   { key: 'ur', label: 'اردو (coming soon)' },
 ];
 
+const STORAGE_KEY = '@pharmatech_pos/preferences';
+const DEFAULTS = { language: 'en', dateFormat: 'DD/MM/YYYY', haptics: true, sounds: true };
+
 export const PreferencesScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
   const toast = useToast();
-  const [language, setLanguage] = useState('en');
-  const [dateFormat, setDateFormat] = useState('DD/MM/YYYY');
-  const [haptics, setHaptics] = useState(true);
-  const [sounds, setSounds] = useState(true);
+  const [language, setLanguage] = useState(DEFAULTS.language);
+  const [dateFormat, setDateFormat] = useState(DEFAULTS.dateFormat);
+  const [haptics, setHaptics] = useState(DEFAULTS.haptics);
+  const [sounds, setSounds] = useState(DEFAULTS.sounds);
+  const [saved, setSaved] = useState(DEFAULTS);
+  const [saving, setSaving] = useState(false);
+
+  // Preferences are device-local (no backend field for these yet) — persisted via AsyncStorage so
+  // "Save" is honest instead of only showing a success toast and discarding the choice on next visit.
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = { ...DEFAULTS, ...JSON.parse(raw) };
+          setLanguage(parsed.language);
+          setDateFormat(parsed.dateFormat);
+          setHaptics(parsed.haptics);
+          setSounds(parsed.sounds);
+          setSaved(parsed);
+        }
+      } catch {
+        // Corrupt or missing storage — fall back to defaults already set above.
+      }
+    })();
+  }, []);
 
   const dirty = useMemo(
-    () => language !== 'en' || dateFormat !== 'DD/MM/YYYY' || !haptics || !sounds,
-    [language, dateFormat, haptics, sounds],
+    () =>
+      language !== saved.language ||
+      dateFormat !== saved.dateFormat ||
+      haptics !== saved.haptics ||
+      sounds !== saved.sounds,
+    [language, dateFormat, haptics, sounds, saved],
   );
+
+  const save = async () => {
+    const next = { language, dateFormat, haptics, sounds };
+    setSaving(true);
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setSaved(next);
+      toast.show('Preferences saved');
+      navigation.goBack();
+    } catch {
+      toast.show('Could not save preferences', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
@@ -98,10 +143,8 @@ export const PreferencesScreen: React.FC = () => {
         <Button
           title={dirty ? 'Save Preferences' : 'Saved'}
           disabled={!dirty}
-          onPress={() => {
-            toast.show('Preferences saved');
-            navigation.goBack();
-          }}
+          loading={saving}
+          onPress={save}
         />
       </KeyboardAwareScreen>
     </View>

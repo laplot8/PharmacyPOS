@@ -10,6 +10,7 @@ import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
 import { Chip } from '../../components/Chip';
 import { StatusPill } from '../../components/StatusPill';
+import { EmptyState } from '../../components/EmptyState';
 import { AppModal } from '../../components/AppModal';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
@@ -42,7 +43,7 @@ export const PosHomeScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const toast = useToast();
 
-  const { data, loading } = useApi(loadPosCatalog);
+  const { data, loading, error, reload } = useApi(loadPosCatalog);
   const medicines = data?.medicines ?? [];
   const categories = data?.categories ?? [];
   const stockOf = (id: string) => data?.stockMap.get(id) ?? 0;
@@ -241,17 +242,27 @@ export const PosHomeScreen: React.FC = () => {
         ))}
       </View>
 
-      <FlatList
-        data={filtered}
-        keyExtractor={(m) => m.id}
-        numColumns={2}
-        contentContainerStyle={styles.grid}
-        columnWrapperStyle={styles.gridRow}
-        renderItem={renderProduct}
-        ListEmptyComponent={
-          <Text style={[styles.empty, { color: c.textSecondary }]}>No medicines match your search.</Text>
-        }
-      />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load products"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={filtered}
+          keyExtractor={(m) => m.id}
+          numColumns={2}
+          contentContainerStyle={styles.grid}
+          columnWrapperStyle={styles.gridRow}
+          renderItem={renderProduct}
+          ListEmptyComponent={
+            <EmptyState icon="search" title="No matches" message="No medicines match your search or category." />
+          }
+        />
+      )}
 
       {cart.length > 0 ? (
         <Pressable style={[styles.cartBar, { backgroundColor: c.primaryDark }]} onPress={() => setCartOpen(true)} accessibilityRole="button">
@@ -348,11 +359,11 @@ export const PosHomeScreen: React.FC = () => {
                 </Text>
               </View>
               <View style={[styles.stepper, { borderColor: c.border }]}>
-                <Pressable onPress={() => changeQty(item, -1)} style={styles.stepBtn} accessibilityRole="button" accessibilityLabel="Decrease">
+                <Pressable onPress={() => changeQty(item, -1)} style={styles.stepBtn} hitSlop={7} accessibilityRole="button" accessibilityLabel="Decrease">
                   <Icon name="minus" size={16} color={c.text} />
                 </Pressable>
                 <Text style={[styles.stepValue, { color: c.text }]}>{item.qty}</Text>
-                <Pressable onPress={() => changeQty(item, 1)} style={styles.stepBtn} accessibilityRole="button" accessibilityLabel="Increase">
+                <Pressable onPress={() => changeQty(item, 1)} style={styles.stepBtn} hitSlop={7} accessibilityRole="button" accessibilityLabel="Increase">
                   <Icon name="plus" size={16} color={c.text} />
                 </Pressable>
               </View>

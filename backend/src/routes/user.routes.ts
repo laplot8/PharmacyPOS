@@ -9,7 +9,7 @@ import * as ctrl from '../controllers/user.controller';
 // before the admin-only router below since both mount at the same `/users` prefix and Express
 // matches path segments in registration order, not specificity.
 const meRouter = Router();
-meRouter.patch('/me', requireAuth(), validateBody(ctrl.updateMeSchema), ctrl.updateMe);
+meRouter.patch('/me', requireAuth({ requireTenant: false }), validateBody(ctrl.updateMeSchema), ctrl.updateMe);
 
 const router = Router();
 router.use(requireAuth(), requirePermission('users.manage'));

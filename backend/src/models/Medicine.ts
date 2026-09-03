@@ -1,6 +1,7 @@
 import { Schema, model, Types } from 'mongoose';
 
 export interface MedicineDoc {
+  organizationId: Types.ObjectId;
   name: string;
   genericName?: string;
   strength?: string;
@@ -21,14 +22,15 @@ export interface MedicineDoc {
 
 const medicineSchema = new Schema<MedicineDoc>(
   {
-    name: { type: String, required: true, trim: true, index: true },
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    name: { type: String, required: true, trim: true },
     genericName: { type: String, trim: true },
     strength: { type: String, trim: true },
     form: { type: String, trim: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     brandId: { type: Schema.Types.ObjectId, ref: 'Brand' },
     manufacturerId: { type: Schema.Types.ObjectId, ref: 'Manufacturer' },
-    barcode: { type: String, unique: true, sparse: true },
+    barcode: { type: String },
     unit: { type: String, default: 'pcs' },
     purchasePrice: { type: Number, required: true, min: 0 },
     salePrice: { type: Number, required: true, min: 0 },
@@ -41,6 +43,11 @@ const medicineSchema = new Schema<MedicineDoc>(
   { timestamps: true },
 );
 
+medicineSchema.index({ organizationId: 1, name: 1 });
+medicineSchema.index(
+  { organizationId: 1, barcode: 1 },
+  { unique: true, partialFilterExpression: { barcode: { $type: 'string' } } },
+);
 medicineSchema.index({ name: 'text', genericName: 'text' });
 
 export const Medicine = model<MedicineDoc>('Medicine', medicineSchema);

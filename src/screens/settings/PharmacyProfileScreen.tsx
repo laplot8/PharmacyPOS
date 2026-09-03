@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TextInput, TextInputInstance, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -8,6 +8,7 @@ import { Card } from '../../components/Card';
 import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
 import { SectionHeader } from '../../components/SectionHeader';
+import { EmptyState } from '../../components/EmptyState';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
@@ -19,7 +20,7 @@ type Nav = NativeStackNavigationProp<MainStackParamList>;
 export const PharmacyProfileScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const { data: settings, loading, error } = useApiOnce(getPharmacySettings);
+  const { data: settings, loading, error, reload } = useApiOnce(getPharmacySettings);
 
   if (loading || !settings) {
     return (
@@ -33,7 +34,7 @@ export const PharmacyProfileScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Pharmacy Profile" onBack={() => navigation.goBack()} />
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load settings" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }

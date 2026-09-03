@@ -20,6 +20,8 @@ async function getRolePermissions(role: Role): Promise<PermissionKey[]> {
 export function requirePermission(...permissions: PermissionKey[]) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     if (!req.user) return next(new AppError('Not authenticated', 401));
+    if (req.user.isSuperAdmin) return next();
+
     const granted = await getRolePermissions(req.user.role);
     const missing = permissions.filter((p) => !granted.includes(p));
     if (missing.length > 0) return next(new AppError(`Missing permission(s): ${missing.join(', ')}`, 403));
@@ -30,8 +32,8 @@ export function requirePermission(...permissions: PermissionKey[]) {
 export function requireRole(...roles: Role[]) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (!req.user) return next(new AppError('Not authenticated', 401));
-    if (!roles.includes(req.user.role)) return next(new AppError('Insufficient role', 403));
-    next();
+    if (req.user.isSuperAdmin || roles.includes(req.user.role)) return next();
+    return next(new AppError('Insufficient role permissions for this operation', 403));
   };
 }
 

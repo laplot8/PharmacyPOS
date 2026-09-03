@@ -1,13 +1,14 @@
 import { Schema, model, Types } from 'mongoose';
 
-/** Single-document pharmacy-wide configuration (admin scope). */
+/** Pharmacy-wide configuration per organization (admin scope). */
 export interface PharmacySettingsDoc {
+  organizationId: Types.ObjectId;
   pharmacyName: string;
   address?: string;
   phone?: string;
   email?: string;
   logoUrl?: string;
-  currency: string; // ISO code, e.g. "PKR"
+  currency: string; // ISO code, e.g. "USD", "PKR"
   currencySymbol: string;
   taxPercent: number; // default sales tax %
   taxInclusive: boolean;
@@ -22,13 +23,14 @@ export interface PharmacySettingsDoc {
 
 const pharmacySettingsSchema = new Schema<PharmacySettingsDoc>(
   {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, unique: true, index: true },
     pharmacyName: { type: String, required: true, default: 'Pharmatech POS' },
     address: String,
     phone: String,
     email: String,
     logoUrl: String,
-    currency: { type: String, default: 'PKR' },
-    currencySymbol: { type: String, default: 'Rs' },
+    currency: { type: String, default: 'USD' },
+    currencySymbol: { type: String, default: '$' },
     taxPercent: { type: Number, default: 0, min: 0, max: 100 },
     taxInclusive: { type: Boolean, default: false },
     invoicePrefix: { type: String, default: 'INV-' },

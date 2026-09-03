@@ -40,7 +40,7 @@ export const NotificationsScreen: React.FC = () => {
   const toast = useToast();
   const [filter, setFilter] = useState<'all' | NotificationType>('all');
 
-  const { data, loading, reload } = useApi(async () => {
+  const { data, loading, error, reload } = useApi(async () => {
     const res = await listNotifications();
     return { items: [...res.items].sort((a, b) => b.at.localeCompare(a.at)), unread: res.unreadCount };
   });
@@ -75,7 +75,7 @@ export const NotificationsScreen: React.FC = () => {
               <Text style={[styles.markAll, { color: c.primary }]}>Mark all read</Text>
             </Pressable>
           ) : (
-            <Pressable onPress={() => navigation.navigate('NotificationPrefs')} accessibilityRole="button" accessibilityLabel="Notification settings">
+            <Pressable onPress={() => navigation.navigate('NotificationPrefs')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Notification settings">
               <Icon name="sliders" size={19} color={c.textSecondary} />
             </Pressable>
           )
@@ -88,59 +88,69 @@ export const NotificationsScreen: React.FC = () => {
           ))}
         </View>
       </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(n) => n.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: n }) => (
-          <Pressable
-            onPress={async () => {
-              if (!n.read) {
-                await markNotificationRead(n.id);
-                reload();
-              }
-            }}
-            accessibilityRole="button"
-          >
-            <Card style={n.read ? styles.row : [styles.row, styles.rowUnread]}>
-              <View
-                style={[
-                  styles.rowIcon,
-                  {
-                    backgroundColor:
-                      n.type === 'stock' ? c.warningLight :
-                      n.type === 'expiry' ? c.errorLight :
-                      n.type === 'sale' ? c.successLight :
-                      n.type === 'security' ? c.infoLight : c.surfaceAlt,
-                  },
-                ]}
-              >
-                <Icon
-                  name={TYPE_ICON[n.type]}
-                  size={17}
-                  color={
-                    n.type === 'stock' ? c.warning :
-                    n.type === 'expiry' ? c.error :
-                    n.type === 'sale' ? c.success :
-                    n.type === 'security' ? c.info : c.textSecondary
-                  }
-                />
-                {!n.read ? <View style={[styles.unreadDot, { backgroundColor: c.error }]} /> : null}
-              </View>
-              <View style={styles.rowTexts}>
-                <View style={styles.titleRow}>
-                  <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{n.title}</Text>
-                  <Text style={[styles.time, { color: c.textDisabled }]}>{timeAgo(n.at)}</Text>
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load notifications"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(n) => n.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: n }) => (
+            <Pressable
+              onPress={async () => {
+                if (!n.read) {
+                  await markNotificationRead(n.id);
+                  reload();
+                }
+              }}
+              accessibilityRole="button"
+            >
+              <Card style={n.read ? styles.row : [styles.row, styles.rowUnread]}>
+                <View
+                  style={[
+                    styles.rowIcon,
+                    {
+                      backgroundColor:
+                        n.type === 'stock' ? c.warningLight :
+                        n.type === 'expiry' ? c.errorLight :
+                        n.type === 'sale' ? c.successLight :
+                        n.type === 'security' ? c.infoLight : c.surfaceAlt,
+                    },
+                  ]}
+                >
+                  <Icon
+                    name={TYPE_ICON[n.type]}
+                    size={17}
+                    color={
+                      n.type === 'stock' ? c.warningText :
+                      n.type === 'expiry' ? c.error :
+                      n.type === 'sale' ? c.success :
+                      n.type === 'security' ? c.info : c.textSecondary
+                    }
+                  />
+                  {!n.read ? <View style={[styles.unreadDot, { backgroundColor: c.error }]} /> : null}
                 </View>
-                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={2}>{n.message}</Text>
-              </View>
-            </Card>
-          </Pressable>
-        )}
-        ListEmptyComponent={
-          <EmptyState icon="bell" title="No notifications" message="Alerts about stock, expiry and payments will show here." />
-        }
-      />
+                <View style={styles.rowTexts}>
+                  <View style={styles.titleRow}>
+                    <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{n.title}</Text>
+                    <Text style={[styles.time, { color: c.textDisabled }]}>{timeAgo(n.at)}</Text>
+                  </View>
+                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={2}>{n.message}</Text>
+                </View>
+              </Card>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="bell" title="No notifications" message="Alerts about stock, expiry and payments will show here." />
+          }
+        />
+      )}
     </View>
   );
 };

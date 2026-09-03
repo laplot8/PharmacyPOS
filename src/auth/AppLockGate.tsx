@@ -28,6 +28,13 @@ export const AppLockGate: React.FC<{ children: React.ReactNode }> = ({ children 
   const [lockAvailable, setLockAvailable] = useState(false);
   const backgroundedAt = useRef<number | null>(null);
   const armedForUser = useRef<string | null>(null);
+  // Whether this JS process has ever gated a user through this component. Stays false across a
+  // cold start until the check below runs once — used to require an unlock immediately on first
+  // mount too, not just on resume-from-background. Without this, a killed-and-relaunched app with
+  // a still-valid persisted session (see AuthContext's token-restore-on-boot) would skip the lock
+  // entirely, which defeats the point of an app-lock: a stolen/borrowed unlocked phone is exactly
+  // the cold-start scenario, not just a brief app-switch.
+  const hasGatedThisProcess = useRef(false);
 
   useEffect(() => {
     if (!user) {
@@ -38,7 +45,13 @@ export const AppLockGate: React.FC<{ children: React.ReactNode }> = ({ children 
     (async () => {
       const available = await isBiometricLockAvailable();
       setLockAvailable(available);
-      if (available) await armBiometricLock();
+      if (available) {
+        await armBiometricLock();
+        if (!hasGatedThisProcess.current) {
+          setLocked(true);
+        }
+      }
+      hasGatedThisProcess.current = true;
       armedForUser.current = user.id;
     })();
   }, [user]);

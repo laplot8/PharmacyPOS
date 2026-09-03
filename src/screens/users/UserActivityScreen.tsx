@@ -34,7 +34,7 @@ export const UserActivityScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'UserActivity'>>();
 
-  const { data, loading, error } = useApi(() => loadUserActivity(route.params.id), [route.params.id]);
+  const { data, loading, error, reload } = useApi(() => loadUserActivity(route.params.id), [route.params.id]);
 
   if (loading && !data) {
     return (
@@ -48,7 +48,13 @@ export const UserActivityScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Activity" onBack={() => navigation.goBack()} />
-        <EmptyState icon="alert-circle" title={error ?? 'User not found'} onAction={() => navigation.goBack()} actionLabel="Go back" />
+        <EmptyState
+          icon="alert-circle"
+          title={error ? "Couldn't load activity" : 'User not found'}
+          message={error ?? undefined}
+          onAction={error ? reload : () => navigation.goBack()}
+          actionLabel={error ? 'Retry' : 'Go back'}
+        />
       </View>
     );
   }

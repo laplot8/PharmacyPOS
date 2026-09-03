@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import authRoutes from './auth.routes';
 import userRoutes, { meRouter as userMeRoutes } from './user.routes';
+import onboardingRoutes from './onboarding.routes';
+import organizationRoutes from './organization.routes';
+import billingRoutes from './billing.routes';
+import superAdminRoutes from './superAdmin.routes';
 import settingsRoutes from './settings.routes';
 import medicineRoutes from './medicine.routes';
 import { categoryRoutes, brandRoutes, manufacturerRoutes } from './catalog.routes';
@@ -20,6 +24,10 @@ const router = Router();
 
 router.get('/health', (_req, res) => res.json({ success: true, message: 'ok', time: new Date().toISOString() }));
 router.use('/auth', authRoutes);
+router.use('/onboarding', onboardingRoutes);
+router.use('/organizations', organizationRoutes);
+router.use('/billing', billingRoutes);
+router.use('/admin', superAdminRoutes);
 router.use('/users', userMeRoutes);
 router.use('/users', userRoutes);
 router.use('/settings', settingsRoutes);

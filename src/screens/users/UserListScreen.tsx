@@ -22,7 +22,7 @@ export const UserListScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const [query, setQuery] = useState('');
 
-  const { data: users, loading } = useApi(() => listUsers(query.trim() ? { q: query.trim() } : undefined), [query]);
+  const { data: users, loading, error, reload } = useApi(() => listUsers(query.trim() ? { q: query.trim() } : undefined), [query]);
   const rows = users ?? [];
 
   if (loading && !users) {
@@ -39,34 +39,44 @@ export const UserListScreen: React.FC = () => {
       <View style={styles.controls}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search name or email..." />
       </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(u) => u.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: u }) => (
-          <Pressable onPress={() => navigation.navigate('UserForm', { id: u.id })} accessibilityRole="button">
-            <Card style={styles.row}>
-              <Avatar name={u.name} size={42} tone={u.role === 'admin' ? 'info' : 'primary'} />
-              <View style={styles.rowTexts}>
-                <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{u.name}</Text>
-                <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                  {u.email}
-                </Text>
-                <Text style={[styles.rowMeta, { color: c.textDisabled }]}>
-                  Last login {u.lastLogin ? timeAgo(u.lastLogin) : 'never'}
-                </Text>
-              </View>
-              <View style={styles.rowRight}>
-                <StatusPill status={u.role === 'admin' ? 'info' : 'neutral'} label={u.role === 'admin' ? 'Admin' : 'Cashier'} withDot={false} />
-                <StatusPill status={u.status === 'active' ? 'success' : 'error'} label={u.status} />
-              </View>
-            </Card>
-          </Pressable>
-        )}
-        ListEmptyComponent={
-          <EmptyState icon="users" title="No users found" />
-        }
-      />
+      {error && !users ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load users"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(u) => u.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: u }) => (
+            <Pressable onPress={() => navigation.navigate('UserForm', { id: u.id })} accessibilityRole="button">
+              <Card style={styles.row}>
+                <Avatar name={u.name} size={42} tone={u.role === 'admin' ? 'info' : 'primary'} />
+                <View style={styles.rowTexts}>
+                  <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{u.name}</Text>
+                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                    {u.email}
+                  </Text>
+                  <Text style={[styles.rowMeta, { color: c.textDisabled }]}>
+                    Last login {u.lastLogin ? timeAgo(u.lastLogin) : 'never'}
+                  </Text>
+                </View>
+                <View style={styles.rowRight}>
+                  <StatusPill status={u.role === 'admin' ? 'info' : 'neutral'} label={u.role === 'admin' ? 'Admin' : 'Cashier'} withDot={false} />
+                  <StatusPill status={u.status === 'active' ? 'success' : 'error'} label={u.status} />
+                </View>
+              </Card>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <EmptyState icon="users" title="No users found" />
+          }
+        />
+      )}
       <FAB onPress={() => navigation.navigate('UserForm', {})} icon="user" label="Add" />
     </View>
   );

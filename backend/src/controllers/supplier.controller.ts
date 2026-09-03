@@ -4,6 +4,7 @@ import { Supplier, SupplierPayment } from '../models/Supplier';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
 import { writeAudit } from '../models/AuditLog';
+import { escapeRegex } from '../utils/validate';
 
 export const supplierSchema = z.object({
   name: z.string().min(1).max(150),
@@ -21,40 +22,58 @@ export const supplierPaymentSchema = z.object({
 });
 
 export const listSuppliers = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { q, isActive } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
-  if (q) filter.name = new RegExp(q, 'i');
+  const filter: Record<string, unknown> = { organizationId: orgId };
+  if (q) filter.name = new RegExp(escapeRegex(q), 'i');
   if (isActive !== undefined) filter.isActive = isActive === 'true';
   const items = await Supplier.find(filter).sort({ name: 1 });
   res.json({ success: true, data: items });
 });
 
 export const getSupplier = asyncHandler(async (req: Request, res: Response) => {
-  const supplier = await Supplier.findById(req.params.id);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const supplier = await Supplier.findOne({ _id: req.params.id, organizationId: orgId });
   if (!supplier) throw new AppError('Supplier not found', 404);
   res.json({ success: true, data: supplier });
 });
 
 export const createSupplier = asyncHandler(async (req: Request, res: Response) => {
-  const supplier = await Supplier.create(req.body);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const supplier = await Supplier.create({ ...req.body, organizationId: orgId });
   res.status(201).json({ success: true, data: supplier });
 });
 
 export const updateSupplier = asyncHandler(async (req: Request, res: Response) => {
-  const supplier = await Supplier.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const supplier = await Supplier.findOneAndUpdate({ _id: req.params.id, organizationId: orgId }, req.body, { new: true, runValidators: true });
   if (!supplier) throw new AppError('Supplier not found', 404);
   res.json({ success: true, data: supplier });
 });
 
 export const setSupplierActive = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { isActive } = req.body as { isActive: boolean };
-  const supplier = await Supplier.findByIdAndUpdate(req.params.id, { isActive }, { new: true });
+  const supplier = await Supplier.findOneAndUpdate({ _id: req.params.id, organizationId: orgId }, { isActive }, { new: true });
   if (!supplier) throw new AppError('Supplier not found', 404);
   res.json({ success: true, data: supplier });
 });
 
 export const recordSupplierPayment = asyncHandler(async (req: Request, res: Response) => {
-  const supplier = await Supplier.findById(req.params.id);
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const supplier = await Supplier.findOne({ _id: req.params.id, organizationId: orgId });
   if (!supplier) throw new AppError('Supplier not found', 404);
 
   const body = req.body as z.infer<typeof supplierPaymentSchema>;
@@ -62,15 +81,18 @@ export const recordSupplierPayment = asyncHandler(async (req: Request, res: Resp
     throw new AppError(`Payment exceeds outstanding balance (${supplier.outstandingBalance})`, 400);
   }
 
-  const payment = await SupplierPayment.create({ ...body, supplierId: supplier._id, recordedBy: req.user!.id });
+  const payment = await SupplierPayment.create({ ...body, organizationId: orgId, supplierId: supplier._id, recordedBy: req.user!.id });
   supplier.outstandingBalance -= body.amount;
   await supplier.save();
 
-  await writeAudit({ userId: req.user!.id as any, action: 'supplier.payment', entityType: 'SupplierPayment', entityId: String(payment._id) });
+  await writeAudit({ organizationId: orgId, userId: req.user!.id as any, action: 'supplier.payment', entityType: 'SupplierPayment', entityId: String(payment._id) });
   res.status(201).json({ success: true, data: { payment, outstandingBalance: supplier.outstandingBalance } });
 });
 
 export const listSupplierPayments = asyncHandler(async (req: Request, res: Response) => {
-  const payments = await SupplierPayment.find({ supplierId: req.params.id }).populate('recordedBy', 'name').sort({ createdAt: -1 });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const payments = await SupplierPayment.find({ supplierId: req.params.id, organizationId: orgId }).populate('recordedBy', 'name').sort({ createdAt: -1 });
   res.json({ success: true, data: payments });
 });

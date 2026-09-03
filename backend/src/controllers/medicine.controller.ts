@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { Medicine } from '../models/Medicine';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
+import { assertQuotaAvailable } from '../services/entitlement.service';
+import { escapeRegex } from '../utils/validate';
 
 export const medicineSchema = z.object({
   name: z.string().min(1).max(150),
@@ -23,10 +25,16 @@ export const medicineSchema = z.object({
 });
 
 export const listMedicines = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { q, categoryId, brandId, manufacturerId, isActive, isPrescriptionRequired, page = '1', limit = '20' } = req.query as Record<string, string>;
 
-  const filter: Record<string, unknown> = {};
-  if (q) filter.$or = [{ name: new RegExp(q, 'i') }, { genericName: new RegExp(q, 'i') }, { barcode: q }];
+  const filter: Record<string, unknown> = { organizationId: orgId };
+  if (q) {
+    const escaped = escapeRegex(q);
+    filter.$or = [{ name: new RegExp(escaped, 'i') }, { genericName: new RegExp(escaped, 'i') }, { barcode: q }];
+  }
   if (categoryId) filter.categoryId = categoryId;
   if (brandId) filter.brandId = brandId;
   if (manufacturerId) filter.manufacturerId = manufacturerId;
@@ -51,7 +59,10 @@ export const listMedicines = asyncHandler(async (req: Request, res: Response) =>
 });
 
 export const getMedicine = asyncHandler(async (req: Request, res: Response) => {
-  const item = await Medicine.findById(req.params.id)
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const item = await Medicine.findOne({ _id: req.params.id, organizationId: orgId })
     .populate('categoryId', 'name')
     .populate('brandId', 'name')
     .populate('manufacturerId', 'name');
@@ -61,7 +72,10 @@ export const getMedicine = asyncHandler(async (req: Request, res: Response) => {
 
 /** Exact-match lookup used by the barcode scanner — single object (or 404), not a search list. */
 export const getMedicineByBarcode = asyncHandler(async (req: Request, res: Response) => {
-  const item = await Medicine.findOne({ barcode: req.params.code, isActive: true })
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const item = await Medicine.findOne({ barcode: req.params.code, organizationId: orgId, isActive: true })
     .populate('categoryId', 'name')
     .populate('brandId', 'name')
     .populate('manufacturerId', 'name');
@@ -70,23 +84,34 @@ export const getMedicineByBarcode = asyncHandler(async (req: Request, res: Respo
 });
 
 export const createMedicine = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  await assertQuotaAvailable(orgId, 'medicines');
+
   if (req.body.barcode) {
-    const dupe = await Medicine.findOne({ barcode: req.body.barcode });
-    if (dupe) throw new AppError('Barcode already assigned to another medicine', 409);
+    const dupe = await Medicine.findOne({ barcode: req.body.barcode, organizationId: orgId });
+    if (dupe) throw new AppError('Barcode already assigned to another medicine in your inventory', 409);
   }
-  const item = await Medicine.create(req.body);
+  const item = await Medicine.create({ ...req.body, organizationId: orgId });
   res.status(201).json({ success: true, data: item });
 });
 
 export const updateMedicine = asyncHandler(async (req: Request, res: Response) => {
-  const item = await Medicine.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const item = await Medicine.findOneAndUpdate({ _id: req.params.id, organizationId: orgId }, req.body, { new: true, runValidators: true });
   if (!item) throw new AppError('Medicine not found', 404);
   res.json({ success: true, data: item });
 });
 
 export const setMedicineActive = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { isActive } = req.body as { isActive: boolean };
-  const item = await Medicine.findByIdAndUpdate(req.params.id, { isActive }, { new: true });
+  const item = await Medicine.findOneAndUpdate({ _id: req.params.id, organizationId: orgId }, { isActive }, { new: true });
   if (!item) throw new AppError('Medicine not found', 404);
   res.json({ success: true, data: item });
 });

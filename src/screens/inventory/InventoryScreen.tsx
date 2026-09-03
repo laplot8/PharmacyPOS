@@ -7,6 +7,7 @@ import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
 import { Icon, IconName } from '../../components/Icon';
 import { SectionHeader } from '../../components/SectionHeader';
+import { EmptyState } from '../../components/EmptyState';
 import { DonutChart } from '../../components/charts/DonutChart';
 import { MainStackParamList } from '../../navigation/types';
 import { formatMoney, formatNumber } from '../../utils/format';
@@ -61,7 +62,7 @@ async function loadInventoryStats() {
 export const InventoryScreen: React.FC = () => {
   const { themeColors: c } = useAppTheme();
   const navigation = useNavigation<Nav>();
-  const { data: stats, loading } = useApi(loadInventoryStats);
+  const { data: stats, loading, error, reload } = useApi(loadInventoryStats);
 
   if (loading && !stats) {
     return (
@@ -70,7 +71,20 @@ export const InventoryScreen: React.FC = () => {
       </View>
     );
   }
-  if (!stats) return null;
+  if (!stats) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Inventory" subtitle="Stock health at a glance" />
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load inventory"
+          message={error ?? 'Something went wrong. Please try again.'}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      </View>
+    );
+  }
 
   const links: { key: string; label: string; icon: IconName; sub: string; badge?: number; badgeTone?: 'warning' | 'error'; onPress: () => void }[] = [
     { key: 'batches', label: 'Batches', icon: 'layers', sub: 'Track every stock batch', onPress: () => navigation.navigate('Batches') },
@@ -133,7 +147,7 @@ export const InventoryScreen: React.FC = () => {
                 <Text style={[styles.linkSub, { color: c.textSecondary }]}>{link.sub}</Text>
               </View>
               {link.badge ? (
-                <View style={[styles.linkBadge, { backgroundColor: link.badgeTone === 'error' ? c.error : c.warning }]}>
+                <View style={[styles.linkBadge, { backgroundColor: link.badgeTone === 'error' ? c.error : c.warningText }]}>
                   <Text style={styles.linkBadgeText}>{link.badge}</Text>
                 </View>
               ) : null}

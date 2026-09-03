@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -11,6 +11,7 @@ import { SelectField } from '../../components/SelectField';
 import { SelectModal } from '../../components/SelectModal';
 import { AppModal } from '../../components/AppModal';
 import { Input } from '../../components/Input';
+import { EmptyState } from '../../components/EmptyState';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
 import { Medicine, Supplier } from '../../types';
@@ -48,7 +49,7 @@ export const NewPurchaseScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'NewPurchase'>>();
   const fromLowStock = Boolean(route.params?.fromLowStock);
-  const { data, loading, error } = useApiOnce(() => loadPurchaseFormData(fromLowStock), [fromLowStock]);
+  const { data, loading, error, reload } = useApiOnce(() => loadPurchaseFormData(fromLowStock), [fromLowStock]);
 
   if (loading || !data) {
     return (
@@ -62,7 +63,7 @@ export const NewPurchaseScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="New Purchase Order" onBack={() => navigation.goBack()} />
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load form" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }
@@ -106,6 +107,9 @@ const NewPurchaseForm: React.FC<{
   const [draft, setDraft] = useState<ItemDraft | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
+  const unitCostRef = useRef<TextInputInstance>(null);
+  const batchNoRef = useRef<TextInputInstance>(null);
+  const expiryRef = useRef<TextInputInstance>(null);
 
   const totals = useMemo(() => {
     const subtotal = items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.unitCost) || 0), 0);
@@ -187,6 +191,7 @@ const NewPurchaseForm: React.FC<{
   return (
     <View style={[styles.flex, { backgroundColor: c.background }]}>
       <AppHeader title="New Purchase Order" onBack={() => navigation.goBack()} />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Card style={styles.card}>
           <SelectField
@@ -277,6 +282,7 @@ const NewPurchaseForm: React.FC<{
           <Button title="Save as Draft" variant="outline" onPress={() => persist(false)} disabled={saving} />
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
 
       <SelectModal
         visible={supplierPicker}
@@ -324,33 +330,44 @@ const NewPurchaseForm: React.FC<{
                   onChangeText={(t) => setDraft({ ...draft, qty: t.replace(/[^0-9]/g, '') })}
                   keyboardType="number-pad"
                   placeholder="0"
+                  returnKeyType="next"
+                  onSubmitEditing={() => unitCostRef.current?.focus()}
                 />
               </View>
               <View style={styles.modalField}>
                 <Input
+                  ref={unitCostRef}
                   label="Unit Cost"
                   required
                   value={draft.unitCost}
                   onChangeText={(t) => setDraft({ ...draft, unitCost: t.replace(/[^0-9.]/g, '') })}
                   keyboardType="decimal-pad"
                   placeholder="0.00"
+                  returnKeyType="next"
+                  onSubmitEditing={() => batchNoRef.current?.focus()}
                 />
               </View>
             </View>
             <Input
+              ref={batchNoRef}
               label="Batch Number"
               required
               value={draft.batchNo}
               onChangeText={(t) => setDraft({ ...draft, batchNo: t.toUpperCase() })}
               placeholder="e.g. PE-2425"
+              returnKeyType="next"
+              onSubmitEditing={() => expiryRef.current?.focus()}
             />
             <Input
+              ref={expiryRef}
               label="Expiry Date"
               required
               value={draft.expiry}
               onChangeText={(t) => setDraft({ ...draft, expiry: t })}
               placeholder="YYYY-MM-DD"
               error={error}
+              returnKeyType="done"
+              onSubmitEditing={saveItem}
             />
           </>
         ) : null}

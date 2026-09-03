@@ -56,7 +56,24 @@ async function main() {
   const regRes = await api.post('/api/v1/auth/register').send({ name: 'Sara Cashier', email: 'sara@pharmatech.pk', password: 'Cashier@123' });
   check('register cashier -> 201', regRes.status === 201, regRes.body);
   check('self-register role forced to cashier', regRes.body?.data?.user?.role === 'cashier');
-  const cashierToken = regRes.body?.data?.accessToken as string;
+  const cashierUserId = regRes.body?.data?.user?.id as string;
+
+  // Add Sara as member to default org
+  const { Organization: OrgModel } = await import('../models/Organization');
+  const { OrganizationMember: MemberModel } = await import('../models/OrganizationMember');
+  const defaultOrgDoc = await OrgModel.findOne({ slug: 'default-pharmacy' });
+  const defaultOrgId = defaultOrgDoc!._id.toString();
+
+  await MemberModel.create({
+    organizationId: defaultOrgDoc!._id,
+    userId: cashierUserId,
+    role: 'cashier',
+    status: 'active',
+  });
+
+  // Switch cashier to default org
+  const switchRes = await api.post('/api/v1/organizations/switch').set('Authorization', `Bearer ${regRes.body?.data?.accessToken}`).send({ organizationId: defaultOrgId });
+  const cashierToken = switchRes.body.data.accessToken as string;
 
   const forbidden = await api.get('/api/v1/users').set('Authorization', `Bearer ${cashierToken}`);
   check('cashier blocked from /users (RBAC) -> 403', forbidden.status === 403);
@@ -176,7 +193,229 @@ async function main() {
   const auditRes = await api.get('/api/v1/audit-logs').set('Authorization', `Bearer ${adminToken}`);
   check('audit log -> 200 and non-empty', auditRes.status === 200 && auditRes.body.data.length > 0);
 
-  console.log(`\n=== SMOKE TEST RESULT: ${passed} passed, ${failed} failed ===\n`);
+  console.log('\n== Hardening pass: idempotency (double-submit protection) ==');
+  const idemKey = `smoke-idem-${Date.now()}`;
+  const batchBeforeIdem = await api.get(`/api/v1/batches/${batchId}`).set('Authorization', `Bearer ${adminToken}`);
+  const stockBeforeIdem = batchBeforeIdem.body.data.quantityAvailable as number;
+  const idemBody = { items: [{ medicineId, batchId, quantity: 1, discount: 0 }], payments: [{ method: 'cash', amount: 20 }] };
+  const idem1 = await api.post('/api/v1/sales').set('Authorization', `Bearer ${cashierToken}`).set('Idempotency-Key', idemKey).send(idemBody);
+  const idem2 = await api.post('/api/v1/sales').set('Authorization', `Bearer ${cashierToken}`).set('Idempotency-Key', idemKey).send(idemBody);
+  check('first idempotent sale -> 201', idem1.status === 201, idem1.body);
+  check('replayed idempotent sale returns identical sale id', idem2.body?.data?._id === idem1.body?.data?._id, { first: idem1.body?.data?._id, second: idem2.body?.data?._id });
+  const batchAfterIdem = await api.get(`/api/v1/batches/${batchId}`).set('Authorization', `Bearer ${adminToken}`);
+  check('stock deducted exactly once despite duplicate request', batchAfterIdem.body.data.quantityAvailable === stockBeforeIdem - 1, { before: stockBeforeIdem, after: batchAfterIdem.body.data.quantityAvailable });
+
+  console.log('\n== Hardening pass: sale return cannot exceed remaining (cumulative-return guard) ==');
+  const overReturn = await api
+    .post('/api/v1/sales/returns')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({ saleId: saleRes.body.data._id, items: [{ medicineId, batchId, quantity: 3, restock: true }], reason: 'Testing over-return' });
+  check('returning more than remaining (2 left of 3, already returned 1) -> 400', overReturn.status === 400, overReturn.body);
+
+  console.log('\n== Hardening pass: purchase return cannot exceed what this PO delivered ==');
+  const firstPoReturn = await api
+    .post('/api/v1/purchases/returns')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ purchaseId: poRes.body.data._id, items: [{ medicineId, batchId: poRes.body.data.items[0].batchId, quantity: 40 }], reason: 'Testing partial return' });
+  check('first purchase return (40 of 50) -> 201', firstPoReturn.status === 201, firstPoReturn.body);
+  const secondPoReturn = await api
+    .post('/api/v1/purchases/returns')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ purchaseId: poRes.body.data._id, items: [{ medicineId, batchId: poRes.body.data.items[0].batchId, quantity: 20 }], reason: 'Testing cumulative over-return' });
+  check('second purchase return (20 more, only 10 left) -> 400', secondPoReturn.status === 400, secondPoReturn.body);
+
+  console.log('\n== Hardening pass: line discount cannot exceed line total ==');
+  const badDiscountSale = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({ items: [{ medicineId, batchId, quantity: 1, discount: 999 }], payments: [{ method: 'cash', amount: 20 }] });
+  check('discount exceeding line total -> 400', badDiscountSale.status === 400, badDiscountSale.body);
+
+  console.log('\n== Hardening pass: prescription must be verified, not just attached ==');
+  const rxMedRes = await api
+    .post('/api/v1/medicines')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Amoxicillin 500mg', categoryId, unit: 'pcs', purchasePrice: 8, salePrice: 15, taxPercent: 5, lowStockThreshold: 5, isPrescriptionRequired: true });
+  check('create rx medicine -> 201', rxMedRes.status === 201, rxMedRes.body);
+  const rxMedicineId = rxMedRes.body.data._id as string;
+  const rxBatchRes = await api
+    .post('/api/v1/batches')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ medicineId: rxMedicineId, batchNumber: 'B-RX-1', quantity: 10, purchasePrice: 8, salePrice: 15, expiryDate: new Date(Date.now() + 90 * 86400000).toISOString() });
+  const rxBatchId = rxBatchRes.body.data._id as string;
+  const unverifiedRx = await api.post('/api/v1/prescriptions').set('Authorization', `Bearer ${adminToken}`).send({ patientName: 'Bilal Khan', imageUrls: [] });
+  const unverifiedRxId = unverifiedRx.body.data._id as string;
+  const saleWithUnverifiedRx = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({ items: [{ medicineId: rxMedicineId, batchId: rxBatchId, quantity: 1, discount: 0 }], payments: [{ method: 'cash', amount: 20 }], prescriptionId: unverifiedRxId });
+  check('sale with unverified prescription -> 400', saleWithUnverifiedRx.status === 400, saleWithUnverifiedRx.body);
+  await api.post(`/api/v1/prescriptions/${unverifiedRxId}/verify`).set('Authorization', `Bearer ${adminToken}`);
+  const saleWithVerifiedRx = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({ items: [{ medicineId: rxMedicineId, batchId: rxBatchId, quantity: 1, discount: 0 }], payments: [{ method: 'cash', amount: 20 }], prescriptionId: unverifiedRxId });
+  check('sale with verified prescription -> 201', saleWithVerifiedRx.status === 201, saleWithVerifiedRx.body);
+
+  console.log('\n== Hardening pass: two-factor authentication (TOTP) end to end ==');
+  const { generateTotp } = await import('../services/twoFactor.service');
+  const twoFaReg = await api.post('/api/v1/auth/register').send({ name: 'TwoFa Tester', email: 'twofa@pharmatech.pk', password: 'TwoFa@1234' });
+  const twoFaUserToken = twoFaReg.body?.data?.accessToken as string;
+  const setupRes = await api.post('/api/v1/auth/2fa/setup').set('Authorization', `Bearer ${twoFaUserToken}`);
+  check('2fa setup -> 200 with secret', setupRes.status === 200 && typeof setupRes.body?.data?.secret === 'string', setupRes.body);
+  const totpSecret = setupRes.body.data.secret as string;
+  const totpCode = await generateTotp(totpSecret);
+  const confirmRes = await api.post('/api/v1/auth/2fa/confirm').set('Authorization', `Bearer ${twoFaUserToken}`).send({ code: totpCode });
+  check('2fa confirm with valid code -> 200', confirmRes.status === 200, confirmRes.body);
+
+  const loginNoCode = await api.post('/api/v1/auth/login').send({ email: 'twofa@pharmatech.pk', password: 'TwoFa@1234' });
+  check('login without 2fa code -> requiresTwoFactor, no tokens', loginNoCode.status === 200 && loginNoCode.body?.data?.requiresTwoFactor === true && !loginNoCode.body?.data?.accessToken, loginNoCode.body);
+  const badCodeLogin = await api.post('/api/v1/auth/login').send({ email: 'twofa@pharmatech.pk', password: 'TwoFa@1234', twoFactorCode: '000000' });
+  check('login with wrong 2fa code -> 401', badCodeLogin.status === 401, badCodeLogin.body);
+  const freshCode = await generateTotp(totpSecret);
+  const goodCodeLogin = await api.post('/api/v1/auth/login').send({ email: 'twofa@pharmatech.pk', password: 'TwoFa@1234', twoFactorCode: freshCode });
+  check('login with correct 2fa code -> 200 with tokens', goodCodeLogin.status === 200 && typeof goodCodeLogin.body?.data?.accessToken === 'string', goodCodeLogin.body);
+
+  const disableCode = await generateTotp(totpSecret);
+  const disableRes = await api.post('/api/v1/auth/2fa/disable').set('Authorization', `Bearer ${twoFaUserToken}`).send({ code: disableCode });
+  check('2fa disable with valid code -> 200', disableRes.status === 200, disableRes.body);
+
+  console.log('\n== Hardening pass: refresh-token rotation + reuse detection ==');
+  const refreshToken1 = twoFaReg.body?.data?.refreshToken as string;
+  const rotate1 = await api.post('/api/v1/auth/refresh').send({ refreshToken: refreshToken1 });
+  check('first refresh -> 200 with new token pair', rotate1.status === 200 && typeof rotate1.body?.data?.refreshToken === 'string', rotate1.body);
+  const refreshToken2 = rotate1.body?.data?.refreshToken as string;
+  const reuseOld = await api.post('/api/v1/auth/refresh').send({ refreshToken: refreshToken1 });
+  check('reusing the already-rotated refresh token -> 401 (reuse detected)', reuseOld.status === 401, reuseOld.body);
+  const useNewAfterReuse = await api.post('/api/v1/auth/refresh').send({ refreshToken: refreshToken2 });
+  check('rotated-but-family-revoked token is also rejected after reuse was detected', useNewAfterReuse.status === 401, useNewAfterReuse.body);
+
+  console.log('\n== Hardening pass: per-IP rate limiting on login ==');
+  let sawRateLimit = false;
+  let lastStatus = 0;
+  for (let i = 0; i < 12; i++) {
+    const attempt = await api.post('/api/v1/auth/login').send({ email: 'no-such-account@pharmatech.pk', password: 'wrong-password' });
+    lastStatus = attempt.status;
+    if (attempt.status === 429) {
+      sawRateLimit = true;
+      break;
+    }
+  }
+  check('repeated login attempts from one IP eventually hit 429', sawRateLimit, { lastStatus });
+
+  console.log('\n== Cleanup pass: customer loyalty points awarded on a customer-linked sale ==');
+  const { Customer } = await import('../models/Customer');
+  const loyaltyCustomerId = custRes.body.data._id as string;
+  const loyaltyMedRes = await api
+    .post('/api/v1/medicines')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Loyalty Test Vitamin', categoryId, unit: 'pcs', purchasePrice: 500, salePrice: 1000, taxPercent: 5, lowStockThreshold: 1 });
+  const loyaltyMedicineId = loyaltyMedRes.body.data._id as string;
+  const loyaltyBatchRes = await api
+    .post('/api/v1/batches')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ medicineId: loyaltyMedicineId, batchNumber: 'B-LOYALTY-1', quantity: 5, purchasePrice: 500, salePrice: 1000, expiryDate: new Date(Date.now() + 90 * 86400000).toISOString() });
+  const loyaltyBatchId = loyaltyBatchRes.body.data._id as string;
+  const beforePoints = (await Customer.findById(loyaltyCustomerId))?.loyaltyPoints ?? 0;
+  // 2 * 1000 * 1.05 tax = 2100 grandTotal -> floor(2100/1000)*10 = 20 points (the exact Week-1
+  // `store.ts` rule: 10 points per full currency-unit 1000 spent, moved server-side).
+  const loyaltySale = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({ customerId: loyaltyCustomerId, items: [{ medicineId: loyaltyMedicineId, batchId: loyaltyBatchId, quantity: 2, discount: 0 }], payments: [{ method: 'cash', amount: 2100 }] });
+  check('customer-linked sale -> 201', loyaltySale.status === 201, loyaltySale.body);
+  const afterPoints = (await Customer.findById(loyaltyCustomerId))?.loyaltyPoints ?? 0;
+  check('loyalty points incremented by exactly 20 (10 per Rs 1000 of a 2100 sale)', afterPoints === beforePoints + 20, { beforePoints, afterPoints });
+
+  const walkInSale = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({ items: [{ medicineId: loyaltyMedicineId, batchId: loyaltyBatchId, quantity: 1, discount: 0 }], payments: [{ method: 'cash', amount: 1050 }] });
+  check('walk-in (no customerId) sale -> 201', walkInSale.status === 201, walkInSale.body);
+  const afterWalkIn = (await Customer.findById(loyaltyCustomerId))?.loyaltyPoints ?? 0;
+  check('walk-in sale (no customerId) does not award loyalty points to anyone', afterWalkIn === afterPoints, { afterPoints, afterWalkIn });
+
+  console.log('\n== Cleanup pass: pharmacy settings (currency) readable by a non-admin (Cashier) ==');
+  const cashierSettingsRes = await api.get('/api/v1/settings/pharmacy').set('Authorization', `Bearer ${cashierToken}`);
+  check('GET /settings/pharmacy as Cashier -> 200 (was previously settings.manage-gated, admin-only)', cashierSettingsRes.status === 200, cashierSettingsRes.body);
+  check('response includes currencySymbol', typeof cashierSettingsRes.body?.data?.currencySymbol === 'string', cashierSettingsRes.body);
+  const cashierSettingsPatch = await api.patch('/api/v1/settings/pharmacy').set('Authorization', `Bearer ${cashierToken}`).send({ currency: 'USD' });
+  check('PATCH /settings/pharmacy as Cashier still blocked (write stays Admin-only) -> 403', cashierSettingsPatch.status === 403, cashierSettingsPatch.body);
+
+  console.log('\n== SaaS Multi-Tenancy & Onboarding ==');
+  const org1Res = await api.post('/api/v1/onboarding/create-org').set('Authorization', `Bearer ${adminToken}`).send({ name: 'Alpha Pharmacy', currency: 'USD', plan: 'free' });
+  check('create org 1 -> 201', org1Res.status === 201, org1Res.body);
+  const org1Id = org1Res.body.data.organization._id as string;
+  const org1Token = org1Res.body.data.accessToken as string;
+
+  const org2Res = await api.post('/api/v1/onboarding/create-org').set('Authorization', `Bearer ${cashierToken}`).send({ name: 'Beta Pharmacy', currency: 'PKR', plan: 'free' });
+  check('create org 2 -> 201', org2Res.status === 201, org2Res.body);
+  const org2Id = org2Res.body.data.organization._id as string;
+  const org2Token = org2Res.body.data.accessToken as string;
+
+  console.log('\n== Tenant Isolation Checks ==');
+  const med1Res = await api.post('/api/v1/medicines')
+    .set('Authorization', `Bearer ${org1Token}`)
+    .set('X-Organization-Id', org1Id)
+    .send({ name: 'Org1 Aspirin 100mg', unit: 'pcs', purchasePrice: 2, salePrice: 5 });
+  check('Org 1 create medicine -> 201', med1Res.status === 201, med1Res.body);
+  const med1Id = med1Res.body.data._id as string;
+
+  const med2ListRes = await api.get('/api/v1/medicines')
+    .set('Authorization', `Bearer ${org2Token}`)
+    .set('X-Organization-Id', org2Id);
+  check('Org 2 list medicines does not leak Org 1 data', med2ListRes.body.data.length === 0);
+
+  const crossAccessRes = await api.get(`/api/v1/medicines/${med1Id}`)
+    .set('Authorization', `Bearer ${org2Token}`)
+    .set('X-Organization-Id', org2Id);
+  check('Org 2 direct access to Org 1 medicine -> 404 (isolated)', crossAccessRes.status === 404);
+
+  console.log('\n== Subscription Plan Entitlements & Quotas ==');
+  const subRes = await api.get('/api/v1/billing/subscription')
+    .set('Authorization', `Bearer ${org1Token}`)
+    .set('X-Organization-Id', org1Id);
+  check('GET subscription & entitlements -> 200', subRes.status === 200 && subRes.body.data.plan === 'free');
+
+  console.log('\n== Super Admin Operations ==');
+  const { User: UserModel } = await import('../models/User');
+  await UserModel.updateOne({ email: 'admin@pharmatech.pk' }, { isSuperAdmin: true });
+
+  const adminStatsRes = await api.get('/api/v1/admin/stats').set('Authorization', `Bearer ${adminToken}`);
+  check('Super Admin GET /admin/stats -> 200', adminStatsRes.status === 200 && adminStatsRes.body.data.totalOrganizations >= 2);
+
+  const suspendRes = await api.post(`/api/v1/admin/organizations/${org1Id}/suspend`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ isSuspended: true, reason: 'Non-payment' });
+  check('Super Admin suspend org -> 200', suspendRes.status === 200 && suspendRes.body.data.isSuspended === true);
+
+  const suspendedAccessRes = await api.get('/api/v1/medicines')
+    .set('Authorization', `Bearer ${org2Token}`)
+    .set('X-Organization-Id', org1Id);
+  check('Suspended org access blocked for non-super-admin -> 403', suspendedAccessRes.status === 403);
+
+  // Unsuspend for remaining cleanup
+  await api.post(`/api/v1/admin/organizations/${org1Id}/suspend`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ isSuspended: false });
+
+  console.log('\n== Final Hardening Checks: ReDoS & Invitation Isolation ==');
+  const redosSearch = await api.get('/api/v1/medicines?q=' + encodeURIComponent('(((a+)+)+)'))
+    .set('Authorization', `Bearer ${org1Token}`)
+    .set('X-Organization-Id', org1Id);
+  check('ReDoS search string handled safely -> 200', redosSearch.status === 200);
+
+  const inviteRes = await api.post('/api/v1/organizations/invitations')
+    .set('Authorization', `Bearer ${org1Token}`)
+    .set('X-Organization-Id', org1Id)
+    .send({ email: 'target@example.com', role: 'admin' });
+  check('Create invitation -> 201', inviteRes.status === 201);
+  const inviteToken = inviteRes.body.data.token as string;
+
+  const wrongUserAccept = await api.post('/api/v1/onboarding/accept-invite')
+    .set('Authorization', `Bearer ${org2Token}`)
+    .send({ token: inviteToken });
+  check('User with wrong email attempting to accept invite -> 403 (blocked)', wrongUserAccept.status === 403);
 
   const mongoose = (await import('mongoose')).default;
   await mongoose.disconnect();

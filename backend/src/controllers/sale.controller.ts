@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { Sale, SaleReturn } from '../models/Sale';
 import { Batch } from '../models/Batch';
 import { Medicine } from '../models/Medicine';
+import { Prescription } from '../models/Prescription';
+import { Customer } from '../models/Customer';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
 import { moveStock } from '../services/inventory.service';
@@ -10,6 +12,7 @@ import { nextFormattedNumber } from '../models/Counter';
 import { PharmacySettings } from '../models/Settings';
 import { writeAudit } from '../models/AuditLog';
 import { pushNotification } from '../services/notification.service';
+import { assertQuotaAvailable } from '../services/entitlement.service';
 
 const saleItemInput = z.object({
   medicineId: z.string().length(24),
@@ -32,22 +35,15 @@ export const createSaleSchema = z.object({
   notes: z.string().max(300).optional(),
 });
 
-/**
- * Sale creation, per the Day-12 plan: one transaction that (1) validates FEFO batch
- * stock/expiry per line, (2) deducts stock + writes the inventory ledger,
- * (3) computes totals from live medicine/batch prices (never trusts client-sent
- * prices), (4) records the sale + payment lines, (5) fires a low-stock notification
- * if any line drops a medicine below its threshold.
- *
- * NOTE: this runs as sequential writes, not a Mongo multi-document session
- * transaction — `mongoose.startSession()` transactions require a replica set,
- * which a bare local `mongod` isn't by default. All stock is validated up front
- * before any write happens, which covers the common failure mode (insufficient
- * stock) without needing a replica set for local/dev use.
- */
 export const createSale = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  // Assert monthly transaction quota limit
+  await assertQuotaAvailable(orgId, 'sales_monthly');
+
   const body = req.body as z.infer<typeof createSaleSchema>;
-  const settings = await PharmacySettings.findOne();
+  const settings = await PharmacySettings.findOne({ organizationId: orgId });
 
   const resolvedItems: {
     medicineId: string;
@@ -62,13 +58,19 @@ export const createSale = asyncHandler(async (req: Request, res: Response) => {
   }[] = [];
 
   for (const line of body.items) {
-    const [medicine, batch] = await Promise.all([Medicine.findById(line.medicineId), Batch.findById(line.batchId)]);
+    const [medicine, batch] = await Promise.all([
+      Medicine.findOne({ _id: line.medicineId, organizationId: orgId }),
+      Batch.findOne({ _id: line.batchId, organizationId: orgId }),
+    ]);
     if (!medicine) throw new AppError(`Medicine ${line.medicineId} not found`, 404);
     if (!batch || String(batch.medicineId) !== line.medicineId) throw new AppError(`Batch not found for ${medicine.name}`, 404);
     if (batch.status !== 'active') throw new AppError(`Batch ${batch.batchNumber} is not sellable (status: ${batch.status})`, 400);
     if (batch.expiryDate.getTime() <= Date.now()) throw new AppError(`Batch ${batch.batchNumber} for ${medicine.name} is expired`, 400);
     if (batch.quantityAvailable < line.quantity) {
       throw new AppError(`Insufficient stock for ${medicine.name} (batch ${batch.batchNumber}): available ${batch.quantityAvailable}`, 400);
+    }
+    if (line.discount > batch.salePrice * line.quantity) {
+      throw new AppError(`Discount for ${medicine.name} cannot exceed the line total`, 400);
     }
 
     const lineTotal = batch.salePrice * line.quantity - line.discount;
@@ -86,8 +88,13 @@ export const createSale = asyncHandler(async (req: Request, res: Response) => {
   }
 
   const needsPrescription = resolvedItems.some((i) => i.isPrescriptionRequired);
-  if (needsPrescription && !body.prescriptionId) {
-    throw new AppError('One or more items require an attached prescription', 400);
+  if (needsPrescription) {
+    if (!body.prescriptionId) throw new AppError('One or more items require an attached prescription', 400);
+    const prescription = await Prescription.findOne({ _id: body.prescriptionId, organizationId: orgId });
+    if (!prescription) throw new AppError('Attached prescription not found', 404);
+    if (prescription.status !== 'verified') {
+      throw new AppError('Attached prescription must be verified before it can be used for this sale', 400);
+    }
   }
 
   const subtotal = resolvedItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
@@ -99,14 +106,40 @@ export const createSale = asyncHandler(async (req: Request, res: Response) => {
   if (amountPaid < grandTotal) throw new AppError(`Insufficient payment: paid ${amountPaid}, total due ${grandTotal.toFixed(2)}`, 400);
   const changeDue = amountPaid - grandTotal;
 
-  const invoiceNo = await nextFormattedNumber('invoice', settings?.invoicePrefix ?? 'INV-');
+  const invoiceNo = await nextFormattedNumber('invoice', settings?.invoicePrefix ?? 'INV-', orgId);
 
   // Stock is already validated above — deduct now.
-  for (const item of resolvedItems) {
-    await moveStock({ batchId: item.batchId, type: 'sale_out', quantity: item.quantity, userId: req.user!.id, reference: invoiceNo });
+  const movedItems: { batchId: string; quantity: number }[] = [];
+  try {
+    for (const item of resolvedItems) {
+      await moveStock({
+        organizationId: orgId,
+        batchId: item.batchId,
+        type: 'sale_out',
+        quantity: item.quantity,
+        userId: req.user!.id,
+        reference: invoiceNo,
+      });
+      movedItems.push({ batchId: item.batchId, quantity: item.quantity });
+    }
+  } catch (err) {
+    // Rollback any stock movements performed prior to failure
+    for (const moved of movedItems) {
+      await moveStock({
+        organizationId: orgId,
+        batchId: moved.batchId,
+        type: 'adjustment_in',
+        quantity: moved.quantity,
+        userId: req.user!.id,
+        reference: `${invoiceNo}-ROLLBACK`,
+        reason: 'Transaction failed during checkout',
+      }).catch(() => null);
+    }
+    throw err;
   }
 
   const sale = await Sale.create({
+    organizationId: orgId,
     invoiceNo,
     cashierId: req.user!.id,
     customerId: body.customerId,
@@ -122,19 +155,35 @@ export const createSale = asyncHandler(async (req: Request, res: Response) => {
     notes: body.notes,
   });
 
-  await writeAudit({ userId: req.user!.id as any, action: 'sale.create', entityType: 'Sale', entityId: String(sale._id), details: { invoiceNo, grandTotal } });
+  await writeAudit({
+    organizationId: orgId,
+    userId: req.user!.id as any,
+    action: 'sale.create',
+    entityType: 'Sale',
+    entityId: String(sale._id),
+    details: { invoiceNo, grandTotal },
+    ip: req.ip,
+  });
+
+  if (body.customerId) {
+    const pointsEarned = Math.floor(grandTotal / 1000) * 10;
+    if (pointsEarned > 0) {
+      await Customer.updateOne({ _id: body.customerId, organizationId: orgId }, { $inc: { loyaltyPoints: pointsEarned } });
+    }
+  }
 
   // Post-sale low-stock check, scoped to only the medicines just sold.
   for (const item of resolvedItems) {
-    const medicine = await Medicine.findById(item.medicineId);
+    const medicine = await Medicine.findOne({ _id: item.medicineId, organizationId: orgId });
     if (!medicine) continue;
     const remaining = await Batch.aggregate([
-      { $match: { medicineId: medicine._id, status: 'active' } },
+      { $match: { organizationId: orgId, medicineId: medicine._id, status: 'active' } },
       { $group: { _id: null, total: { $sum: '$quantityAvailable' } } },
     ]);
     const stock = remaining[0]?.total ?? 0;
     if (stock <= medicine.lowStockThreshold) {
       await pushNotification({
+        organizationId: orgId,
         type: 'low_stock',
         title: 'Low stock alert',
         message: `${medicine.name} is at ${stock} ${medicine.unit} (threshold ${medicine.lowStockThreshold})`,
@@ -147,8 +196,11 @@ export const createSale = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const listSales = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { cashierId, status, from, to, page = '1', limit = '20' } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (cashierId) filter.cashierId = cashierId;
   if (status) filter.status = status;
   if (from || to) filter.createdAt = { ...(from && { $gte: new Date(from) }), ...(to && { $lte: new Date(to) }) };
@@ -170,7 +222,12 @@ export const listSales = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const getSale = asyncHandler(async (req: Request, res: Response) => {
-  const sale = await Sale.findById(req.params.id).populate('cashierId', 'name').populate('customerId', 'name phone');
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
+  const sale = await Sale.findOne({ _id: req.params.id, organizationId: orgId })
+    .populate('cashierId', 'name')
+    .populate('customerId', 'name phone');
   if (!sale) throw new AppError('Sale not found', 404);
   res.json({ success: true, data: sale });
 });
@@ -189,43 +246,87 @@ export const createSaleReturnSchema = z.object({
 });
 
 export const createSaleReturn = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const body = req.body as z.infer<typeof createSaleReturnSchema>;
-  const sale = await Sale.findById(body.saleId);
+  const sale = await Sale.findOne({ _id: body.saleId, organizationId: orgId });
   if (!sale) throw new AppError('Sale not found', 404);
+
+  const priorReturns = await SaleReturn.find({ saleId: sale._id, organizationId: orgId });
+  const alreadyReturned = new Map<string, number>();
+  let priorTotalRefund = 0;
+  for (const pr of priorReturns) {
+    priorTotalRefund += pr.totalRefund;
+    for (const item of pr.items) {
+      const key = `${item.medicineId}:${item.batchId}`;
+      alreadyReturned.set(key, (alreadyReturned.get(key) ?? 0) + item.quantity);
+    }
+  }
 
   const items: { medicineId: string; batchId: string; quantity: number; unitPrice: number; refundAmount: number; restock: boolean }[] = [];
   let totalRefund = 0;
 
   for (const line of body.items) {
+    const key = `${line.medicineId}:${line.batchId}`;
     const saleLine = sale.items.find((i) => String(i.medicineId) === line.medicineId && String(i.batchId) === line.batchId);
     if (!saleLine) throw new AppError('Return item was not part of the original sale', 400);
-    if (line.quantity > saleLine.quantity) throw new AppError(`Cannot return more than sold (${saleLine.quantity})`, 400);
+
+    const remaining = saleLine.quantity - (alreadyReturned.get(key) ?? 0);
+    if (line.quantity > remaining) throw new AppError(`Cannot return more than remaining (${remaining}) for ${saleLine.name}`, 400);
+    alreadyReturned.set(key, (alreadyReturned.get(key) ?? 0) + line.quantity);
 
     const refundAmount = saleLine.unitPrice * line.quantity;
     totalRefund += refundAmount;
     items.push({ ...line, unitPrice: saleLine.unitPrice, refundAmount });
 
     if (line.restock) {
-      await moveStock({ batchId: line.batchId, type: 'sale_return_in', quantity: line.quantity, userId: req.user!.id, reference: sale.invoiceNo });
+      await moveStock({
+        organizationId: orgId,
+        batchId: line.batchId,
+        type: 'sale_return_in',
+        quantity: line.quantity,
+        userId: req.user!.id,
+        reference: sale.invoiceNo,
+      });
     }
   }
 
-  const returnNo = await nextFormattedNumber('sale_return', 'SR-');
-  const saleReturn = await SaleReturn.create({ returnNo, saleId: sale._id, items, totalRefund, reason: body.reason, processedBy: req.user!.id });
+  const returnNo = await nextFormattedNumber('sale_return', 'SR-', orgId);
+  const saleReturn = await SaleReturn.create({
+    organizationId: orgId,
+    returnNo,
+    saleId: sale._id,
+    items,
+    totalRefund,
+    reason: body.reason,
+    processedBy: req.user!.id,
+  });
 
-  sale.status = totalRefund >= sale.grandTotal ? 'refunded' : 'partially_returned';
+  const cumulativeRefund = priorTotalRefund + totalRefund;
+  sale.status = cumulativeRefund >= sale.grandTotal ? 'refunded' : 'partially_returned';
   await sale.save();
 
-  await writeAudit({ userId: req.user!.id as any, action: 'sale.return', entityType: 'SaleReturn', entityId: String(saleReturn._id), details: { returnNo, totalRefund } });
+  await writeAudit({
+    organizationId: orgId,
+    userId: req.user!.id as any,
+    action: 'sale.return',
+    entityType: 'SaleReturn',
+    entityId: String(saleReturn._id),
+    details: { returnNo, totalRefund },
+    ip: req.ip,
+  });
 
   res.status(201).json({ success: true, data: saleReturn });
 });
 
-/** Structured invoice/receipt payload (pharmacy header + line items + totals) for print/share/email/reprint. */
 export const getSaleReceipt = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const [sale, settings] = await Promise.all([
-    Sale.findById(req.params.id).populate('cashierId', 'name').populate('customerId', 'name phone'),
-    PharmacySettings.findOne(),
+    Sale.findOne({ _id: req.params.id, organizationId: orgId }).populate('cashierId', 'name').populate('customerId', 'name phone'),
+    PharmacySettings.findOne({ organizationId: orgId }),
   ]);
   if (!sale) throw new AppError('Sale not found', 404);
 
@@ -233,7 +334,7 @@ export const getSaleReceipt = asyncHandler(async (req: Request, res: Response) =
     success: true,
     data: {
       pharmacy: {
-        name: settings?.pharmacyName ?? 'Pharmatech POS',
+        name: settings?.pharmacyName ?? req.organization?.name ?? 'Pharmatech POS',
         address: settings?.address,
         phone: settings?.phone,
         footerNote: settings?.receiptFooterNote,
@@ -256,8 +357,11 @@ export const getSaleReceipt = asyncHandler(async (req: Request, res: Response) =
 });
 
 export const listSaleReturns = asyncHandler(async (req: Request, res: Response) => {
+  const orgId = req.organization?._id;
+  if (!orgId) throw new AppError('Organization context required', 400);
+
   const { saleId } = req.query as Record<string, string>;
-  const filter: Record<string, unknown> = {};
+  const filter: Record<string, unknown> = { organizationId: orgId };
   if (saleId) filter.saleId = saleId;
   const items = await SaleReturn.find(filter).populate('processedBy', 'name').sort({ createdAt: -1 });
   res.json({ success: true, data: items });

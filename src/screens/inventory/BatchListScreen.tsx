@@ -34,7 +34,7 @@ export const BatchListScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
 
-  const { data, loading, error } = useApi(loadBatches);
+  const { data, loading, error, reload } = useApi(loadBatches);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -95,7 +95,13 @@ export const BatchListScreen: React.FC = () => {
         </View>
       </View>
       {error && !data ? (
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load batches"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
       ) : (
         <FlatList
           data={rows}

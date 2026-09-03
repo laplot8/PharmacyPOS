@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInputInstance, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TextInputInstance, View } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../theme';
@@ -7,6 +7,7 @@ import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
 import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
+import { EmptyState } from '../../components/EmptyState';
 import { KeyboardAwareScreen } from '../../components/KeyboardAwareScreen';
 import { useToast } from '../../components/Toast';
 import { MainStackParamList } from '../../navigation/types';
@@ -22,7 +23,7 @@ export const SupplierFormScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const route = useRoute<RouteProp<MainStackParamList, 'SupplierForm'>>();
   const id = route.params?.id;
-  const { data: editing, loading, error } = useApiOnce(() => (id ? getSupplier(id) : Promise.resolve(undefined)), [id]);
+  const { data: editing, loading, error, reload } = useApiOnce(() => (id ? getSupplier(id) : Promise.resolve(undefined)), [id]);
 
   if (loading) {
     return (
@@ -36,7 +37,7 @@ export const SupplierFormScreen: React.FC = () => {
     return (
       <View style={[styles.flex, { backgroundColor: c.background }]}>
         <AppHeader title="Supplier" onBack={() => navigation.goBack()} />
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState icon="alert-circle" title="Couldn't load form" message={error} actionLabel="Retry" onAction={reload} />
       </View>
     );
   }

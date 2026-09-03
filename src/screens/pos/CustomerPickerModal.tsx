@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInputInstance, View } from 'react-native';
 import { useAppTheme } from '../../theme';
 import { AppModal } from '../../components/AppModal';
 import { Icon } from '../../components/Icon';
@@ -30,6 +30,7 @@ export const CustomerPickerModal: React.FC<CustomerPickerModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(false);
+  const phoneRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -88,8 +89,30 @@ export const CustomerPickerModal: React.FC<CustomerPickerModalProps> = ({
 
       {adding ? (
         <View>
-          <Input label="Full Name" required value={name} onChangeText={setName} leftIcon="user" placeholder="Customer name" error={errors.name} />
-          <Input label="Phone Number" required value={phone} onChangeText={setPhone} leftIcon="phone" placeholder="03XX-XXXXXXX" keyboardType="phone-pad" error={errors.phone} />
+          <Input
+            label="Full Name"
+            required
+            value={name}
+            onChangeText={setName}
+            leftIcon="user"
+            placeholder="Customer name"
+            error={errors.name}
+            returnKeyType="next"
+            onSubmitEditing={() => phoneRef.current?.focus()}
+          />
+          <Input
+            ref={phoneRef}
+            label="Phone Number"
+            required
+            value={phone}
+            onChangeText={setPhone}
+            leftIcon="phone"
+            placeholder="03XX-XXXXXXX"
+            keyboardType="phone-pad"
+            error={errors.phone}
+            returnKeyType="done"
+            onSubmitEditing={saveNew}
+          />
           <View style={styles.actions}>
             <Button title="Save & Select" onPress={saveNew} loading={saving} />
             <Button title="Cancel" variant="ghost" onPress={() => setAdding(false)} disabled={saving} />

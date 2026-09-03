@@ -6,6 +6,7 @@ import { useAppTheme } from '../../theme';
 import { AppHeader } from '../../components/AppHeader';
 import { Card } from '../../components/Card';
 import { FAB } from '../../components/FAB';
+import { EmptyState } from '../../components/EmptyState';
 import { SegmentedTabs } from '../../components/SegmentedTabs';
 import { AppModal } from '../../components/AppModal';
 import { Input } from '../../components/Input';
@@ -47,14 +48,14 @@ export const CatalogScreen: React.FC = () => {
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
 
-  const { data, loading, reload } = useApi(loadCatalog);
+  const { data, loading, error, reload } = useApi(loadCatalog);
 
   const [tab, setTab] = useState<Kind>('category');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editId, setEditId] = useState<string | undefined>();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [error, setError] = useState<string | undefined>();
+  const [formError, setFormError] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
 
   const counts = useMemo(
@@ -78,13 +79,13 @@ export const CatalogScreen: React.FC = () => {
     setEditId(id);
     setName(existingName);
     setDescription(existingDesc);
-    setError(undefined);
+    setFormError(undefined);
     setEditorOpen(true);
   };
 
   const save = async () => {
     if (!name.trim()) {
-      setError('Name is required');
+      setFormError('Name is required');
       return;
     }
     setSaving(true);
@@ -96,7 +97,7 @@ export const CatalogScreen: React.FC = () => {
       setEditorOpen(false);
       reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save');
+      setFormError(e instanceof Error ? e.message : 'Could not save');
     } finally {
       setSaving(false);
     }
@@ -109,7 +110,20 @@ export const CatalogScreen: React.FC = () => {
       </View>
     );
   }
-  if (!data) return null;
+  if (!data) {
+    return (
+      <View style={[styles.flex, { backgroundColor: c.background }]}>
+        <AppHeader title="Catalog" subtitle="Categories, brands & manufacturers" onBack={() => navigation.goBack()} />
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load catalog"
+          message={error ?? 'Something went wrong. Please try again.'}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      </View>
+    );
+  }
 
   const rows =
     tab === 'category'
@@ -160,7 +174,7 @@ export const CatalogScreen: React.FC = () => {
           value={name}
           onChangeText={setName}
           placeholder={`${entityLabel} name`}
-          error={error}
+          error={formError}
         />
         <Input
           label="Description"

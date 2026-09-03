@@ -30,7 +30,7 @@ export const SupplierListScreen: React.FC = () => {
   const { user } = useAuth();
   const [query, setQuery] = useState('');
 
-  const { data, loading } = useApi(loadSuppliers);
+  const { data, loading, error, reload } = useApi(loadSuppliers);
   const suppliers = data?.suppliers ?? [];
 
   const rows = useMemo(() => {
@@ -62,37 +62,47 @@ export const SupplierListScreen: React.FC = () => {
       <View style={styles.controls}>
         <SearchInput value={query} onChangeText={setQuery} placeholder="Search supplier or contact person..." />
       </View>
-      <FlatList
-        data={rows}
-        keyExtractor={(s) => s.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item: s }) => {
-          const orderCount = data?.purchases.filter((p) => p.supplierId === s.id).length ?? 0;
-          return (
-            <Pressable onPress={() => navigation.navigate('SupplierProfile', { id: s.id })} accessibilityRole="button">
-              <Card style={styles.row}>
-                <View style={[styles.rowIcon, { backgroundColor: c.primaryLight }]}>
-                  <Text style={[styles.rowIconText, { color: c.primaryDark }]}>{s.name.slice(0, 2).toUpperCase()}</Text>
-                </View>
-                <View style={styles.rowTexts}>
-                  <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{s.name}</Text>
-                  <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
-                    {s.contactPerson} · {s.phone} · {orderCount} POs
-                  </Text>
-                </View>
-                {s.outstanding > 0 ? (
-                  <StatusPill status="error" label={`Due ${formatMoney(s.outstanding, 0)}`} />
-                ) : (
-                  <StatusPill status="success" label="Clear" />
-                )}
-              </Card>
-            </Pressable>
-          );
-        }}
-        ListEmptyComponent={
-          <EmptyState icon="store" title="No suppliers found" message="Add your first supplier to start purchasing." />
-        }
-      />
+      {error && !data ? (
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load suppliers"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
+      ) : (
+        <FlatList
+          data={rows}
+          keyExtractor={(s) => s.id}
+          contentContainerStyle={styles.list}
+          renderItem={({ item: s }) => {
+            const orderCount = data?.purchases.filter((p) => p.supplierId === s.id).length ?? 0;
+            return (
+              <Pressable onPress={() => navigation.navigate('SupplierProfile', { id: s.id })} accessibilityRole="button">
+                <Card style={styles.row}>
+                  <View style={[styles.rowIcon, { backgroundColor: c.primaryLight }]}>
+                    <Text style={[styles.rowIconText, { color: c.primaryDark }]}>{s.name.slice(0, 2).toUpperCase()}</Text>
+                  </View>
+                  <View style={styles.rowTexts}>
+                    <Text style={[styles.rowTitle, { color: c.text }]} numberOfLines={1}>{s.name}</Text>
+                    <Text style={[styles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                      {s.contactPerson} · {s.phone} · {orderCount} POs
+                    </Text>
+                  </View>
+                  {s.outstanding > 0 ? (
+                    <StatusPill status="error" label={`Due ${formatMoney(s.outstanding, 0)}`} />
+                  ) : (
+                    <StatusPill status="success" label="Clear" />
+                  )}
+                </Card>
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            <EmptyState icon="store" title="No suppliers found" message="Add your first supplier to start purchasing." />
+          }
+        />
+      )}
       {user?.role === 'admin' ? (
         <FAB onPress={() => navigation.navigate('SupplierForm', {})} label="Add" />
       ) : null}

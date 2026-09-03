@@ -52,7 +52,7 @@ export const InventoryTransactionsScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | StockTxType>('all');
 
-  const { data, loading, error } = useApi(loadTransactions);
+  const { data, loading, error, reload } = useApi(loadTransactions);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -96,7 +96,13 @@ export const InventoryTransactionsScreen: React.FC = () => {
         </View>
       </View>
       {error && !data ? (
-        <Text style={[styles.errorText, { color: c.error }]}>{error}</Text>
+        <EmptyState
+          icon="alert-circle"
+          title="Couldn't load transactions"
+          message={error}
+          actionLabel="Retry"
+          onAction={reload}
+        />
       ) : (
         <FlatList
           data={rows}
