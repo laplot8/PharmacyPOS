@@ -9,6 +9,7 @@ import { nextFormattedNumber } from '../models/Counter';
 import { PharmacySettings } from '../models/Settings';
 import { createBatch, moveStock } from '../services/inventory.service';
 import { writeAudit } from '../models/AuditLog';
+import { pushNotification } from '../services/notification.service';
 
 const purchaseItemInput = z.object({
   medicineId: z.string().length(24),
@@ -114,6 +115,14 @@ async function receivePurchaseInternal(purchase: InstanceType<typeof Purchase>, 
   await purchase.save();
 
   await Supplier.findOneAndUpdate({ _id: purchase.supplierId, organizationId: orgId }, { $inc: { outstandingBalance: purchase.grandTotal } });
+
+  await pushNotification({
+    organizationId: orgId,
+    type: 'general',
+    title: `Purchase Order Received (#${purchase.poNumber})`,
+    message: `New stock of Rs. ${purchase.grandTotal.toFixed(2)} received into inventory.`,
+    relatedId: String(purchase._id),
+  });
 }
 
 export const receivePurchase = asyncHandler(async (req: Request, res: Response) => {

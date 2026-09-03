@@ -3,6 +3,7 @@ import { User, hashPassword } from '../models/User';
 import { Organization } from '../models/Organization';
 import { OrganizationMember } from '../models/OrganizationMember';
 import { PharmacySettings } from '../models/Settings';
+import { Notification } from '../models/Notification';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 
@@ -61,5 +62,33 @@ export async function seedRbacAndBootstrapAdmin(): Promise<void> {
   if (!adminUser.defaultOrganizationId) {
     adminUser.defaultOrganizationId = defaultOrg._id;
     await adminUser.save();
+  }
+
+  // Ensure default notifications exist
+  const notifCount = await Notification.countDocuments({ organizationId: defaultOrg._id });
+  if (notifCount === 0) {
+    await Notification.create([
+      {
+        organizationId: defaultOrg._id,
+        type: 'general',
+        title: 'Welcome to Pharmacy POS 💊',
+        message: 'Your pharmacy workspace is live! You can now manage medicines, track inventory, process POS sales, and view analytics.',
+        userId: adminUser._id,
+      },
+      {
+        organizationId: defaultOrg._id,
+        type: 'security',
+        title: 'Security System Active 🔒',
+        message: 'Role-based access control, security event auditing, and session protection are fully operational.',
+        userId: adminUser._id,
+      },
+      {
+        organizationId: defaultOrg._id,
+        type: 'subscription',
+        title: 'Professional Plan Active 🚀',
+        message: 'Your workspace is configured with the Professional Plan including multi-user support, Cloudinary storage, and Brevo email notifications.',
+        userId: adminUser._id,
+      },
+    ]);
   }
 }

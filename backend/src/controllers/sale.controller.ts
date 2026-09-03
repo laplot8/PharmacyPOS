@@ -172,6 +172,15 @@ export const createSale = asyncHandler(async (req: Request, res: Response) => {
     }
   }
 
+  const mainPaymentMethod = sale.payments?.[0]?.method ?? 'cash';
+  await pushNotification({
+    organizationId: orgId,
+    type: 'general',
+    title: `New Sale Completed (#${sale.invoiceNo})`,
+    message: `Amount: Rs. ${grandTotal.toFixed(2)} (${mainPaymentMethod.toUpperCase()})`,
+    relatedId: String(sale._id),
+  });
+
   // Post-sale low-stock check, scoped to only the medicines just sold.
   for (const item of resolvedItems) {
     const medicine = await Medicine.findOne({ _id: item.medicineId, organizationId: orgId });

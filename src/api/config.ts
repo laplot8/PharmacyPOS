@@ -8,8 +8,6 @@
  * constant, not read from `.env`, because Metro doesn't bundle a `.env` file into the app by
  * default and adding that machinery is unnecessary for a single dev-time value.
  */
-export const API_BASE_URL = __DEV__
-  ? 'http://192.168.1.100:5000/api/v1'
-  : 'https://pharmacy-pos-backend-xty9.onrender.com/api/v1';
+export const API_BASE_URL = 'https://pharmacy-pos-backend-xty9.onrender.com/api/v1';
 
 export const REQUEST_TIMEOUT_MS = 15000;
