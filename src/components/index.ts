@@ -14,6 +14,7 @@ export * from './DataRow';
 export * from './Chip';
 export * from './Checkbox';
 export * from './AppModal';
+export * from './ConfirmModal';
 export * from './AppHeader';
 export * from './SearchInput';
 export * from './SegmentedTabs';

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, Alert, Modal } from 'react-native';
 import { colors, spacing, typography } from '../../theme';
-import { Button, Input, SectionHeader, StatusPill, Card } from '../../components';
+import { Button, Input, SectionHeader, StatusPill, Card, ConfirmModal } from '../../components';
 import { listMembers, inviteMember, listInvitations, revokeInvitation, removeMember, OrganizationMemberInfo, InvitationInfo } from '../../api/organization.api';
 
 export const TeamMembersScreen: React.FC = () => {
@@ -14,6 +14,8 @@ export const TeamMembersScreen: React.FC = () => {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('cashier');
   const [inviting, setInviting] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const loadData = async () => {
     try {
@@ -61,23 +63,22 @@ export const TeamMembersScreen: React.FC = () => {
     }
   };
 
-  const handleRemoveMember = async (memberId: string, name: string) => {
-    Alert.alert('Remove Member', `Are you sure you want to remove ${name} from this organization?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await removeMember(memberId);
-            Alert.alert('Success', 'Member removed.');
-            await loadData();
-          } catch (err: any) {
-            Alert.alert('Error', err.message || 'Failed to remove member');
-          }
-        },
-      },
-    ]);
+  const handleRemoveMember = (memberId: string, name: string) => {
+    setMemberToRemove({ id: memberId, name });
+  };
+
+  const confirmRemoveMember = async () => {
+    if (!memberToRemove) return;
+    try {
+      setRemoving(true);
+      await removeMember(memberToRemove.id);
+      setMemberToRemove(null);
+      await loadData();
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Failed to remove member');
+    } finally {
+      setRemoving(false);
+    }
   };
 
   if (loading) {
@@ -182,6 +183,18 @@ export const TeamMembersScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
+
+      <ConfirmModal
+        visible={Boolean(memberToRemove)}
+        title="Remove Member"
+        message={`Are you sure you want to remove ${memberToRemove?.name ?? 'this member'} from this organization?`}
+        variant="danger"
+        confirmText="Remove"
+        cancelText="Cancel"
+        loading={removing}
+        onCancel={() => setMemberToRemove(null)}
+        onConfirm={confirmRemoveMember}
+      />
     </View>
   );
 };

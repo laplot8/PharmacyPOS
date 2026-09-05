@@ -9,6 +9,7 @@ import { Icon, IconName } from '../components/Icon';
 import { Logo } from '../components/Logo';
 import { Avatar } from '../components/Avatar';
 import { StatusPill } from '../components/StatusPill';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { useDrawer } from './DrawerContext';
 import { navigateFromDrawer } from './navigationRef';
 import { MainStackParamList } from './types';
@@ -102,6 +103,7 @@ export const AppDrawer: React.FC = () => {
   const drawerWidth = Math.min(windowWidth * 0.84, 320);
   const progress = useRef(new Animated.Value(0)).current;
   const [unread, setUnread] = useState(0);
+  const [showSignOutModal, setShowSignOutModal] = useState(false);
 
   // Fetch the real unread count from the backend each time the drawer opens — this used to read
   // the frozen Week-1 mock `notifications` array via `unreadCount()` from `src/data/store.ts`,
@@ -224,10 +226,7 @@ export const AppDrawer: React.FC = () => {
         <View style={[styles.footer, { borderTopColor: c.border }]}>
           <Pressable
             style={({ pressed }) => [styles.signOut, pressed && styles.pressed]}
-            onPress={() => {
-              close();
-              signOut();
-            }}
+            onPress={() => setShowSignOutModal(true)}
             accessibilityRole="button"
             accessibilityLabel="Sign out"
           >
@@ -236,6 +235,21 @@ export const AppDrawer: React.FC = () => {
           </Pressable>
         </View>
       </Animated.View>
+
+      <ConfirmModal
+        visible={showSignOutModal}
+        title="Sign Out"
+        message="Are you sure you want to sign out of your Pharmacy POS account?"
+        variant="danger"
+        confirmText="Sign Out"
+        cancelText="Cancel"
+        onCancel={() => setShowSignOutModal(false)}
+        onConfirm={() => {
+          setShowSignOutModal(false);
+          close();
+          signOut();
+        }}
+      />
     </View>
   );
 };
