@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState, useImperativeHandle } from 'react';
 import {
   StyleSheet,
   Text,
@@ -48,25 +48,37 @@ export const Input = ({
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(secureTextEntry);
   const { themeColors: c } = useAppTheme();
+  const internalRef = useRef<TextInputInstance>(null);
+
+  useImperativeHandle(ref, () => internalRef.current!, []);
+
+  const handleFocusInput = () => {
+    internalRef.current?.focus();
+  };
 
   const borderColor = error ? c.error : focused ? c.primary : c.border;
 
   return (
     <View style={styles.wrapper}>
       {label ? (
-        <Text style={[styles.label, { color: c.text }]}>
-          {label}
-          {required ? <Text style={[styles.required, { color: c.error }]}> *</Text> : null}
-        </Text>
+        <Pressable onPress={handleFocusInput} hitSlop={6}>
+          <Text style={[styles.label, { color: c.text }]}>
+            {label}
+            {required ? <Text style={[styles.required, { color: c.error }]}> *</Text> : null}
+          </Text>
+        </Pressable>
       ) : null}
-      <View style={[styles.container, { borderColor, backgroundColor: c.surface }]}>
+      <Pressable
+        onPress={handleFocusInput}
+        style={[styles.container, { borderColor, backgroundColor: c.surface }]}
+      >
         {leftIcon ? (
-          <View style={styles.icon}>
+          <Pressable onPress={handleFocusInput} style={styles.icon}>
             <Icon name={leftIcon} size={20} color={focused ? c.primary : c.textSecondary} />
-          </View>
+          </Pressable>
         ) : null}
         <TextInput
-          ref={ref}
+          ref={internalRef}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
@@ -81,15 +93,15 @@ export const Input = ({
         {secureTextEntry ? (
           <Pressable
             onPress={() => setHidden((v) => !v)}
-            hitSlop={8}
-            style={styles.icon}
+            hitSlop={12}
+            style={styles.iconRight}
             accessibilityRole="button"
             accessibilityLabel={hidden ? 'Show password' : 'Hide password'}
           >
             <Icon name={hidden ? 'eye-off' : 'eye'} size={20} color={c.textSecondary} />
           </Pressable>
         ) : null}
-      </View>
+      </Pressable>
       {error || rightLabel ? (
         <View style={styles.footer}>
           {error ? (
@@ -100,7 +112,7 @@ export const Input = ({
             <View />
           )}
           {rightLabel ? (
-            <Pressable onPress={onRightLabelPress} hitSlop={6} accessibilityRole="button">
+            <Pressable onPress={onRightLabelPress} hitSlop={10} accessibilityRole="button">
               <Text style={[styles.rightLabel, { color: c.primary }]}>{rightLabel}</Text>
             </Pressable>
           ) : null}
@@ -133,9 +145,18 @@ const styles = StyleSheet.create({
   },
   icon: {
     marginRight: 10,
+    height: '100%',
+    justifyContent: 'center',
+  },
+  iconRight: {
+    marginLeft: 10,
+    height: '100%',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   input: {
     flex: 1,
+    height: '100%',
     fontSize: 16,
     paddingVertical: 0,
     includeFontPadding: false,

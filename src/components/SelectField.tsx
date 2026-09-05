@@ -21,16 +21,20 @@ export const SelectField: React.FC<SelectFieldProps> = ({
 }) => {
   const { themeColors: c } = useAppTheme();
   const borderColor = error ? c.error : c.border;
+  const handlePress = disabled ? undefined : onPress;
+
   return (
     <View style={styles.wrapper}>
       {label ? (
-        <Text style={[styles.label, { color: c.text }]}>
-          {label}
-          {required ? <Text style={styles.requiredStar}> *</Text> : null}
-        </Text>
+        <Pressable onPress={handlePress} hitSlop={6}>
+          <Text style={[styles.label, { color: c.text }]}>
+            {label}
+            {required ? <Text style={styles.requiredStar}> *</Text> : null}
+          </Text>
+        </Pressable>
       ) : null}
       <Pressable
-        onPress={disabled ? undefined : onPress}
+        onPress={handlePress}
         style={({ pressed }) => [
           styles.field,
           { borderColor, backgroundColor: c.surface, opacity: disabled ? 0.6 : pressed ? 0.9 : 1 },
