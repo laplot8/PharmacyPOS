@@ -95,3 +95,33 @@
 
 - Keep complete source/config/docs/native projects.
 - Exclude `node_modules`, build/cache directories, production `.env`, private keys/keystores and temporary artifacts from the final ZIP.
+
+---
+
+# Local Windows Final Verification Pass (2026-09-26)
+
+## Mobile Repairs & Hardening
+- Fixed React Hook ordering violation in `src/screens/returns/PurchaseReturnScreen.tsx` (lifted `useMemo` above early returns).
+- Fixed missing hook dependencies in `src/screens/medicines/MedicineFormScreen.tsx` (added `navigation` dependency).
+- Stabilized references and callbacks in `src/screens/pos/PosHomeScreen.tsx` via `useMemo` and `useCallback` to prevent spurious re-renders.
+- Added `VisionCamera_enableCodeScanner=true` in `android/gradle.properties` so the standalone ML Kit offline barcode scanner model is bundled into the app.
+
+## Tests & Regression Coverage
+- Added unit test suite `__tests__/cart.test.ts` covering cart line totals, unit count aggregation, discount limits, tax aggregation, and RFC-compliant idempotency key formatting.
+- Expanded backend smoke test suite (`backend/src/__smoke__/smoke.ts`) from 85 to 106 assertions, validating:
+  - Malformed idempotency key rejection (< 8 characters -> 400).
+  - Out-of-stock sale attempt rejection (400).
+  - Rejection of past expiry dates upon batch creation (400).
+  - Simulation and blocking of sales against expired batches (400).
+  - Multi-batch FEFO allocation prioritizing earliest expiry date.
+  - Complete multi-stage sale return and transition of sale status to `refunded`.
+  - Draft purchase order creation (`status: draft`) followed by later receiving (`status: received`).
+  - Strict supplier payment balance bounds (rejection of payments exceeding balance with 400, idempotency replay, payload mismatch rejection 409, payment to exact 0 balance, rejection when balance is 0).
+
+## Android Native Builds
+- Cleaned and successfully compiled `app-debug.apk` (61.9 MB).
+- Successfully compiled optimized `app-release.apk` (28.1 MB) with Hermes bytecode, R8 minification, and resource shrinking enabled.
+- Delivered release APK copy directly to `C:\Users\IT\Desktop\PharmacyPOS-Verified-Release.apk`.
+
+## Documentation Updates
+- Updated `FINAL_AUDIT_REPORT.md`, `CHANGELOG_AGENT.md`, and `TEST_RESULTS.md` with complete local Windows verification evidence.

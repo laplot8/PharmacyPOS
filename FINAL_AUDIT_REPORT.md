@@ -190,3 +190,37 @@ The following remain external verification items before a production sign-off:
 The existing PharmacyPOS product was preserved and materially hardened in financial retry safety, supplier concurrency, return/refund correctness, purchase accounting alignment, stock/ledger failure handling, session handling, API reliability, accessibility and documentation.
 
 The final package is intentionally honest about the environment: **source/static verification passed; dependency-dependent test/build gates were not executable here and are not presented as passed.**
+
+---
+
+# 9. LOCAL WINDOWS FINAL VERIFICATION PASS (2026-09-26)
+
+## Overview
+Executed on the user's local Windows 11 development laptop with active network connectivity, JDK 17, Android SDK (API 31-37), and local MongoDB.
+
+## Summary of Results
+
+1. **Dependency Installation**:
+   - Mobile: `npm ci` passed cleanly (905 packages, 0 lockfile edits).
+   - Backend: `npm ci` passed cleanly (582 packages, 0 lockfile edits).
+2. **Mobile Validation**:
+   - `npx tsc --noEmit`: **PASS** (0 errors).
+   - `npm run lint`: **PASS** (0 errors, 0 warnings). Discovered and fixed 3 real React Hook rule violations / missing dependency warnings in `PurchaseReturnScreen.tsx`, `PosHomeScreen.tsx`, and `MedicineFormScreen.tsx`.
+   - `npm test`: **PASS** (2/2 test suites, 8/8 tests passing, including new POS cart and idempotency unit tests).
+3. **Backend Validation**:
+   - `npm run typecheck`: **PASS** (0 errors).
+   - `npm run lint`: **PASS** (0 errors).
+   - `npm run build`: **PASS** (compilation to `dist/` clean).
+   - Smoke suite (`npx ts-node src/__smoke__/smoke.ts`): **PASS** (**106/106 checks executed and passed, 0 failures**).
+4. **Android Build**:
+   - `.\gradlew.bat clean`: **PASS**.
+   - `.\gradlew.bat assembleDebug`: **PASS** (Generated `app-debug.apk`, 61.9 MB).
+   - `.\gradlew.bat assembleRelease`: **PASS** (Generated `app-release.apk`, 28.1 MB with Hermes bytecode, R8 minification, and resource shrinking).
+   - Enabled `VisionCamera_enableCodeScanner=true` in `gradle.properties` to ensure bundled ML Kit barcode scanning model is present for offline scanning.
+   - Release APK deliverable placed at `C:\Users\IT\Desktop\PharmacyPOS-Verified-Release.apk`.
+5. **Hardware / Device Status**:
+   - Physical device: **NO** (`adb devices` empty).
+   - Device testing status: **NOT DEVICE VERIFIED** (accurately noted).
+6. **Final Integrity**:
+   - No production secrets or `.env` exposed.
+   - All existing business functionality preserved without degradation.
