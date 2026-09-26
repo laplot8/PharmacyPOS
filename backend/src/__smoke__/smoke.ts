@@ -449,6 +449,207 @@ async function main() {
     .send({ token: inviteToken });
   check('User with wrong email attempting to accept invite -> 403 (blocked)', wrongUserAccept.status === 403);
 
+  console.log('\n== Local Windows Pass: In-Depth Regression (FEFO, Concurrency, Draft PO, Idempotency, Limits) ==');
+
+  // 1. Malformed idempotency key (< 8 characters)
+  const malformedIdem = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .set('Idempotency-Key', 'short')
+    .send(idemBody);
+  check('malformed Idempotency-Key (< 8 chars) -> 400', malformedIdem.status === 400);
+
+  // 2. Insufficient stock sale attempt
+  const insufficientStockSale = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({
+      items: [{ medicineId, batchId, quantity: 99999, discount: 0 }],
+      payments: [{ method: 'cash', amount: 999990 }],
+    });
+  check('sale with quantity > available stock -> 400', insufficientStockSale.status === 400);
+
+  // 3. Expired batch validation
+  const expBatchRes = await api
+    .post('/api/v1/batches')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      medicineId,
+      batchNumber: 'EXP-PAST-01',
+      quantity: 10,
+      purchasePrice: 5,
+      salePrice: 10,
+      expiryDate: new Date(Date.now() - 86400000).toISOString(),
+    });
+  check('batch creation rejects past expiry date -> 400', expBatchRes.status === 400);
+
+  const { Batch: BatchModel } = await import('../models/Batch');
+  const tempExpBatch = await api
+    .post('/api/v1/batches')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      medicineId,
+      batchNumber: 'EXP-SIM-01',
+      quantity: 5,
+      purchasePrice: 5,
+      salePrice: 10,
+      expiryDate: new Date(Date.now() + 86400000).toISOString(),
+    });
+  check('create batch with future expiry -> 201', tempExpBatch.status === 201);
+  await BatchModel.updateOne({ _id: tempExpBatch.body.data._id }, { $set: { expiryDate: new Date(Date.now() - 1000) } });
+  const expiredSale = await api
+    .post('/api/v1/sales')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({
+      items: [{ medicineId, batchId: tempExpBatch.body.data._id, quantity: 1, discount: 0 }],
+      payments: [{ method: 'cash', amount: 20 }],
+    });
+  check('sale attempt from expired batch -> 400', expiredSale.status === 400);
+
+  // 4. Multi-batch FEFO allocation service verification
+  const { allocateFefo } = await import('../services/inventory.service');
+  const fefoBatch1 = await api
+    .post('/api/v1/batches')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      medicineId,
+      batchNumber: 'FEFO-SOON-01',
+      quantity: 5,
+      purchasePrice: 5,
+      salePrice: 10,
+      expiryDate: new Date(Date.now() + 20 * 86400000).toISOString(),
+    });
+  const fefoBatch2 = await api
+    .post('/api/v1/batches')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      medicineId,
+      batchNumber: 'FEFO-LATER-01',
+      quantity: 10,
+      purchasePrice: 5,
+      salePrice: 10,
+      expiryDate: new Date(Date.now() + 100 * 86400000).toISOString(),
+    });
+  check('create first FEFO batch -> 201', fefoBatch1.status === 201);
+  check('create second FEFO batch -> 201', fefoBatch2.status === 201);
+  const allocations = await allocateFefo(medicineId, defaultOrgId, 7);
+  check(
+    'allocateFefo allocates soonest-expiry batch first',
+    allocations.length >= 2 &&
+      allocations.some((a) => String(a.batchId) === fefoBatch1.body.data._id && a.qty === 5),
+  );
+
+  // 5. Full sale return marking sale status as 'refunded'
+  const fullReturnRes = await api
+    .post('/api/v1/sales/returns')
+    .set('Authorization', `Bearer ${cashierToken}`)
+    .send({
+      saleId: saleRes.body.data._id,
+      items: [{ medicineId, batchId, quantity: 2, restock: true }],
+      reason: 'Returning all remaining items',
+    });
+  check('second return completes remaining sale items -> 201', fullReturnRes.status === 201);
+  const saleAfterFullReturn = await api.get(`/api/v1/sales/${saleRes.body.data._id}`).set('Authorization', `Bearer ${cashierToken}`);
+  check('sale status updated to refunded when fully returned', saleAfterFullReturn.body.data.status === 'refunded');
+
+  // 6. Draft purchase creation and receive later
+  const draftPoRes = await api
+    .post('/api/v1/purchases')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      supplierId,
+      receiveNow: false,
+      items: [
+        {
+          medicineId,
+          batchNumber: 'PO-DRAFT-01',
+          quantity: 10,
+          purchasePrice: 4,
+          salePrice: 8,
+          expiryDate: new Date(Date.now() + 90 * 86400000).toISOString(),
+        },
+      ],
+    });
+  check('create draft purchase -> 201 with status draft', draftPoRes.status === 201 && draftPoRes.body.data.status === 'draft');
+  const receiveDraftRes = await api
+    .post(`/api/v1/purchases/${draftPoRes.body.data._id}/receive`)
+    .set('Authorization', `Bearer ${adminToken}`);
+  check('receive draft purchase later -> 200 with status received', receiveDraftRes.status === 200 && receiveDraftRes.body.data.status === 'received');
+
+  // 7. Supplier payment edge cases & idempotency using a dedicated supplier
+  const freshSupRes = await api
+    .post('/api/v1/suppliers')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Payment Dedicated Supplier', phone: '03001112233', email: 'dedicated@sup.com' });
+  check('create dedicated supplier for payment tests -> 201', freshSupRes.status === 201);
+  const freshSupId = freshSupRes.body.data._id as string;
+
+  // Receive a PO of 100 for this supplier (20 units * Rs 5 = 100)
+  const freshPoRes = await api
+    .post('/api/v1/purchases')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      supplierId: freshSupId,
+      receiveNow: true,
+      items: [
+        {
+          medicineId,
+          batchNumber: 'PO-PAY-01',
+          quantity: 20,
+          purchasePrice: 5,
+          salePrice: 10,
+          expiryDate: new Date(Date.now() + 100 * 86400000).toISOString(),
+        },
+      ],
+    });
+  check('create and receive PO for dedicated supplier -> 201', freshPoRes.status === 201);
+
+  const supBeforePay = await api.get(`/api/v1/suppliers/${freshSupId}`).set('Authorization', `Bearer ${adminToken}`);
+  const supBal = supBeforePay.body.data.outstandingBalance as number;
+  check('supplier outstanding balance is exactly 100', supBal === 100, supBal);
+
+  const overPayRes = await api
+    .post(`/api/v1/suppliers/${freshSupId}/payments`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ amount: 150, method: 'cash' });
+  check('payment larger than outstanding balance -> 400', overPayRes.status === 400);
+
+  const supPayIdemKey = `sup-pay-idem-${Date.now()}`;
+  const supPay1 = await api
+    .post(`/api/v1/suppliers/${freshSupId}/payments`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .set('Idempotency-Key', supPayIdemKey)
+    .send({ amount: 40, method: 'bank' });
+  check('supplier payment with Idempotency-Key -> 201', supPay1.status === 201);
+  const supPay2 = await api
+    .post(`/api/v1/suppliers/${freshSupId}/payments`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .set('Idempotency-Key', supPayIdemKey)
+    .send({ amount: 40, method: 'bank' });
+  check('replayed supplier payment returns identical payment id', supPay2.body.data.payment._id === supPay1.body.data.payment._id);
+
+  const supPayMismatch = await api
+    .post(`/api/v1/suppliers/${freshSupId}/payments`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .set('Idempotency-Key', supPayIdemKey)
+    .send({ amount: 30, method: 'bank' });
+  check('supplier payment idempotency key reused with different payload -> 409', supPayMismatch.status === 409);
+
+  // Exact remaining payment (balance is now 100 - 40 = 60)
+  const exactPayRes = await api
+    .post(`/api/v1/suppliers/${freshSupId}/payments`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ amount: 60, method: 'bank' });
+  check('supplier payment of exact remaining balance -> 201 with balance 0', exactPayRes.status === 201 && exactPayRes.body.data.outstandingBalance === 0);
+
+  const zeroBalPayRes = await api
+    .post(`/api/v1/suppliers/${freshSupId}/payments`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ amount: 10, method: 'bank' });
+  check('payment attempt when outstanding balance is 0 -> 400', zeroBalPayRes.status === 400);
+
+  console.log(`\nSmoke suite summary: ${_passed} passed, ${failed} failed (total: ${_passed + failed})`);
+
   const mongoose = (await import('mongoose')).default;
   await mongoose.disconnect();
   await mongod.stop();
