@@ -42,6 +42,23 @@ export const PurchaseReturnScreen: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const returnKeyRef = useRef(createIdempotencyKey('purchase-return'));
 
+  const priorByBatch = React.useMemo(() => {
+    const map = new Map<string, { qty: number; refund: number }>();
+    const returns = data?.returns;
+    if (!returns) return map;
+    for (const previous of returns) {
+      if (previous.purchaseId !== purchaseId) continue;
+      for (const item of previous.items) {
+        if (!item.batchId) continue;
+        const current = map.get(item.batchId) ?? { qty: 0, refund: 0 };
+        current.qty += item.qty;
+        current.refund += item.refundAmount ?? item.qty * item.unitCost;
+        map.set(item.batchId, current);
+      }
+    }
+    return map;
+  }, [purchaseId, data?.returns]);
+
   if (loading || !data) {
     return (
       <View style={[styles.flex, styles.center, { backgroundColor: c.background }]}>
@@ -58,23 +75,8 @@ export const PurchaseReturnScreen: React.FC = () => {
     );
   }
 
-  const { purchases, returns } = data;
+  const { purchases } = data;
   const purchase = purchases.find((p) => p.id === purchaseId);
-
-  const priorByBatch = React.useMemo(() => {
-    const map = new Map<string, { qty: number; refund: number }>();
-    for (const previous of returns) {
-      if (previous.purchaseId !== purchaseId) continue;
-      for (const item of previous.items) {
-        if (!item.batchId) continue;
-        const current = map.get(item.batchId) ?? { qty: 0, refund: 0 };
-        current.qty += item.qty;
-        current.refund += item.refundAmount ?? item.qty * item.unitCost;
-        map.set(item.batchId, current);
-      }
-    }
-    return map;
-  }, [purchaseId, returns]);
 
   const selectedItems = purchase
     ? purchase.items

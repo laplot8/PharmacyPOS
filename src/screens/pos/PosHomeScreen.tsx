@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -45,8 +45,8 @@ export const PosHomeScreen: React.FC = () => {
   const toast = useToast();
 
   const { data, loading, error, reload } = useApi(loadPosCatalog);
-  const medicines = data?.medicines ?? [];
-  const categories = data?.categories ?? [];
+  const medicines = useMemo(() => data?.medicines ?? [], [data?.medicines]);
+  const categories = useMemo(() => data?.categories ?? [], [data?.categories]);
   const stockOf = (id: string) => data?.stockMap.get(id) ?? 0;
 
   const [query, setQuery] = useState('');
@@ -109,36 +109,42 @@ export const PosHomeScreen: React.FC = () => {
     toast.show(`${medicine.name} added to cart`);
   };
 
-  const handleProductPress = (medicine: Medicine) => {
-    if (medicine.requiresRx && !prescription) {
-      toast.show('Attach a prescription first for Rx items', 'info');
-      setPendingRxMedicine(medicine);
-      setRxOpen(true);
-      return;
-    }
-    setBatchMedicine(medicine);
-    setBatchOpen(true);
-  };
-
-  const handleBarcodeScanned = async (code: string) => {
-    // First check the already-loaded catalog (instant, no round trip) before hitting the API —
-    // covers the common case where the scanned product is already visible in this session's list.
-    const cached = medicines.find((m) => m.barcode === code);
-    if (cached) {
-      handleProductPress(cached);
-      return;
-    }
-    try {
-      const medicine = await getMedicineByBarcode(code);
-      handleProductPress(medicine);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) {
-        toast.show(`No product found for barcode ${code}`, 'error');
-      } else {
-        toast.show(e instanceof Error ? e.message : 'Could not look up barcode', 'error');
+  const handleProductPress = useCallback(
+    (medicine: Medicine) => {
+      if (medicine.requiresRx && !prescription) {
+        toast.show('Attach a prescription first for Rx items', 'info');
+        setPendingRxMedicine(medicine);
+        setRxOpen(true);
+        return;
       }
-    }
-  };
+      setBatchMedicine(medicine);
+      setBatchOpen(true);
+    },
+    [prescription, toast],
+  );
+
+  const handleBarcodeScanned = useCallback(
+    async (code: string) => {
+      // First check the already-loaded catalog (instant, no round trip) before hitting the API —
+      // covers the common case where the scanned product is already visible in this session's list.
+      const cached = medicines.find((m) => m.barcode === code);
+      if (cached) {
+        handleProductPress(cached);
+        return;
+      }
+      try {
+        const medicine = await getMedicineByBarcode(code);
+        handleProductPress(medicine);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          toast.show(`No product found for barcode ${code}`, 'error');
+        } else {
+          toast.show(e instanceof Error ? e.message : 'Could not look up barcode', 'error');
+        }
+      }
+    },
+    [handleProductPress, medicines, toast],
+  );
 
   React.useEffect(() => {
     if (route.params?.scannedBarcode) {
@@ -146,7 +152,7 @@ export const PosHomeScreen: React.FC = () => {
       navigation.setParams({ scannedBarcode: undefined });
       handleBarcodeScanned(code);
     }
-  }, [route.params?.scannedBarcode]);
+  }, [handleBarcodeScanned, navigation, route.params?.scannedBarcode]);
 
   const changeQty = (line: CartLine, delta: number) => {
     setCart((prev) =>

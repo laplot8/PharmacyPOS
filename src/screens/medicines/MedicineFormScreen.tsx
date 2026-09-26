@@ -100,7 +100,7 @@ const MedicineFormInner: React.FC<{
       setBarcode(route.params.scannedBarcode.slice(0, 13));
       navigation.setParams({ scannedBarcode: undefined });
     }
-  }, [route.params?.scannedBarcode]);
+  }, [navigation, route.params?.scannedBarcode]);
   const [purchasePrice, setPurchasePrice] = useState(editing ? String(editing.purchasePrice) : '');
   const [salePrice, setSalePrice] = useState(editing ? String(editing.salePrice) : '');
   const [taxRate, setTaxRate] = useState(editing ? String(editing.taxRate) : '0');
