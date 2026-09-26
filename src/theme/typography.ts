@@ -1,0 +1,35 @@
+export const typography = {
+  fontFamily: {
+    regular: 'System',
+    medium: 'System',
+    bold: 'System',
+  },
+  sizes: {
+    xs: 12,
+    sm: 14,
+    md: 16,
+    lg: 20,
+    xl: 24,
+    xxl: 30,
+    display: 36,
+  },
+  weights: {
+    regular: '400',
+    medium: '500',
+    semibold: '600',
+    bold: '700',
+  },
+  lineHeights: {
+    tight: 20,
+    normal: 24,
+    relaxed: 28,
+  },
+  h1: { fontSize: 30, fontWeight: '700' },
+  h2: { fontSize: 24, fontWeight: '700' },
+  h3: { fontSize: 20, fontWeight: '600' },
+  subtitle1: { fontSize: 16, fontWeight: '600' },
+  subtitle2: { fontSize: 14, fontWeight: '600' },
+  body1: { fontSize: 16, fontWeight: '400' },
+  body2: { fontSize: 14, fontWeight: '400' },
+  caption: { fontSize: 12, fontWeight: '400' },
+} as const;

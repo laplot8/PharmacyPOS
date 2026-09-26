@@ -1,0 +1,141 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+apply plugin: "com.google.gms.google-services"
+
+/**
+ * This is the configuration block to customize your React Native Android app.
+ * By default you don't need to apply any configuration, just uncomment the lines you need.
+ */
+react {
+    /* Folders */
+    //   The root of your project, i.e. where "package.json" lives. Default is '../..'
+    // root = file("../../")
+    //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
+    // reactNativeDir = file("../../node_modules/react-native")
+    //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
+    // codegenDir = file("../../node_modules/@react-native/codegen")
+    //   The cli.js file which is the React Native CLI entrypoint. Default is ../../node_modules/react-native/cli.js
+    // cliFile = file("../../node_modules/react-native/cli.js")
+
+    /* Variants */
+    //   The list of variants to that are debuggable. For those we're going to
+    //   skip the bundling of the JS bundle and the assets. Default is "debug", "debugOptimized".
+    //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
+    // debuggableVariants = ["liteDebug", "liteDebugOptimized", "prodDebug", "prodDebugOptimized"]
+
+    /* Bundling */
+    //   A list containing the node command and its flags. Default is just 'node'.
+    // nodeExecutableAndArgs = ["node"]
+    //
+    //   The command to run when bundling. By default is 'bundle'
+    // bundleCommand = "ram-bundle"
+    //
+    //   The path to the CLI configuration file. Default is empty.
+    // bundleConfig = file(../rn-cli.config.js)
+    //
+    //   The name of the generated asset file containing your JS bundle
+    // bundleAssetName = "MyApplication.android.bundle"
+    //
+    //   The entry file for bundle generation. Default is 'index.android.js' or 'index.js'
+    // entryFile = file("../js/MyApplication.android.js")
+    //
+    //   A list of extra flags to pass to the 'bundle' commands.
+    //   See https://github.com/react-native-community/cli/blob/main/docs/commands.md#bundle
+    // extraPackagerArgs = []
+
+    /* Hermes Commands */
+    //   The hermes compiler command to run. By default it is 'hermesc'
+    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
+    //
+    //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
+    // hermesFlags = ["-O", "-output-source-map"]
+
+    /* Autolinking */
+    autolinkLibrariesWithApp()
+}
+
+/**
+ * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ *
+ * Safe to enable: every native module this app uses (react-native core, vision-camera, keychain,
+ * gesture-handler, screens, svg, safe-area-context, async-storage) already ships its own consumer
+ * ProGuard/R8 keep rules bundled in its AAR (verified — `mergeReleaseConsumerProguardFiles` picks
+ * them all up automatically), so enabling R8 doesn't require hand-writing keep rules for any of
+ * them. `app/proguard-rules.pro` stays the place for anything genuinely app-specific found later.
+ */
+def enableProguardInReleaseBuilds = true
+
+/**
+ * The preferred build flavor of JavaScriptCore (JSC)
+ *
+ * For example, to use the international variant, you can use:
+ * `def jscFlavor = io.github.react-native-community:jsc-android-intl:2026004.+`
+ *
+ * The international variant includes ICU i18n library and necessary data
+ * allowing to use e.g. `Date.toLocaleString` and `String.localeCompare` that
+ * give correct results when using with locales other than en-US. Note that
+ * this variant is about 6MiB larger per architecture than default.
+ */
+def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+
+android {
+    externalNativeBuild {
+        cmake {
+            buildStagingDirectory file("C:/tmp/cxx")
+        }
+    }
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace "com.pharmacypos"
+    defaultConfig {
+        applicationId "com.pharmacypos"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+        // The app itself ships no translated strings (Settings > Preferences' language picker is
+        // English-only today — Urdu is an explicit "coming soon", not a shipped locale), so bundled
+        // dependencies' (AndroidX, etc.) translated string resources for every other locale are dead
+        // weight. This only trims resource-table entries, not app behavior — it has no effect on
+        // device locale/date formatting, which Android's OS layer handles independent of this.
+        resConfigs "en"
+    }
+    buildTypes {
+        debug {
+            // Use Android Gradle Plugin's standard per-developer debug signing configuration.
+            // No private debug keystore is stored in this repository.
+            signingConfig signingConfigs.debug
+            // Debug permits a developer to temporarily point src/api/config.ts at a plain-HTTP
+            // LAN backend on a physical device. The packaged/default API URL itself is HTTPS.
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
+        }
+        release {
+            // Internal/sideload builds use the developer machine's standard debug signing config.
+            // Play Store/production release signing must be configured externally with the owner's
+            // private keystore; no production signing secret is generated or committed here.
+            signingConfig signingConfigs.debug
+            minifyEnabled enableProguardInReleaseBuilds
+            // Only valid alongside minifyEnabled — drops resources R8's usage analysis proves
+            // nothing in the (now dead-code-stripped) app or its dependencies references.
+            shrinkResources enableProguardInReleaseBuilds
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // Production backend (Render) is HTTPS-only — no reason for a release build to ever
+            // allow plaintext HTTP.
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
+        }
+    }
+}
+
+dependencies {
+    // The version of react-native is set by the React Native Gradle Plugin
+    implementation("com.facebook.react:react-android")
+
+    if (hermesEnabled.toBoolean()) {
+        implementation("com.facebook.react:hermes-android")
+    } else {
+        implementation jscFlavor
+    }
+}

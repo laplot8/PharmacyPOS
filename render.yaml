@@ -1,0 +1,57 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# Deploy: connect this repo in the Render dashboard, it auto-detects this file, or run
+# `render blueprint launch` with the Render CLI. Creates the backend web service + a managed
+# MongoDB-compatible datastore isn't offered natively by Render, so MONGO_URI is left as a manual
+# secret — point it at MongoDB Atlas (or any reachable MongoDB) rather than a Render-hosted DB.
+services:
+  - type: web
+    name: pharmatech-pos-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: starter
+    region: singapore
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      # Secrets below are marked sync:false — Render won't overwrite them from this file once set
+      # in the dashboard, and they're never committed here. See MEMORY.md's "API keys I need from
+      # you" list for exactly which of these need a real value before the first deploy.
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: JWT_ISSUER
+        value: pharmatech-pos
+      - key: JWT_AUDIENCE
+        value: pharmatech-pos-app
+      - key: CORS_ORIGINS
+        value: ''
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: Pharmatech POS
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_ADMIN_NAME
+        value: System Admin
+      - key: LOG_LEVEL
+        value: info
