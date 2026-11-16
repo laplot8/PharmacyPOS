@@ -30,7 +30,7 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21' # Gradle 9.x (see android/gradle/wrapper/gradle-wrapper.properties) needs JDK 17+; 21 is current LTS.
